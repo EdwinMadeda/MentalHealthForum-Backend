@@ -9,5 +9,16 @@ public enum DismissalReason {
     USER_EDUCATED,
     DUPLICATE_REPORT,
     ALLOWED_CONTENT,
-    PROTECTED_CONTENT
+    PROTECTED_CONTENT;
+
+    public static DismissalReason fromString(String value){
+        if(value == null){
+            return null;
+        }
+        try {
+            return DismissalReason.valueOf(value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 }

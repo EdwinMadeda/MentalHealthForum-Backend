@@ -1,6 +1,8 @@
 package com.mentalhealthforum.mentalhealthforum_backend.repository;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.ThreadCountRecord;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostProjection;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.model.ThreadEntity;
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.r2dbc.repository.R2dbcRepository;
@@ -361,6 +363,60 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
      */
     @Query("SELECT * FROM forum_threads WHERE id IN (:ids)")
     Flux<ThreadEntity> findThreadsByIds(@Param("ids") List<UUID> ids);
+
+    @Query("""
+        SELECT t.id as thread_id,
+               t.title,
+               t.thread_type,
+               t.thread_status,
+               t.post_count,
+               t.view_count,
+               t.last_activity_at,
+               t.content_warning_type,
+               t.is_sticky,
+               t.is_featured,
+               t.is_deleted,
+               t.category_id,
+               t.creator_id,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+        FROM forum_threads t
+        INNER JOIN forum_categories c ON t.category_id = c.id
+        WHERE t.id = :threadId
+    """)
+    Mono<ThreadProjection> findThreadProjectionById(
+            @Param("threadId") UUID threadId,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
+
+    @Query("""
+        SELECT t.id as thread_id,
+               t.title,
+               t.thread_type,
+               t.thread_status,
+               t.post_count,
+               t.view_count,
+               t.last_activity_at,
+               t.content_warning_type,
+               t.is_sticky,
+               t.is_featured,
+               t.is_deleted,
+               t.category_id,
+               t.creator_id,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+        FROM forum_threads t
+        INNER JOIN forum_categories c ON t.category_id = c.id
+        WHERE t.id IN (:threadIds)
+    """)
+    Flux<ThreadProjection> findThreadProjectionsByIds(
+            @Param("threadIds") List<UUID> threadIds,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
 
 
 }

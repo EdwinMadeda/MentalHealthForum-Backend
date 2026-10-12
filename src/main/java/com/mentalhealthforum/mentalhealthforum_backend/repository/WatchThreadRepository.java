@@ -78,24 +78,31 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                wt.notification_enabled,
                wt.created_at as watched_at,
                t.id as thread_id,
-               t.title as thread_title,
-               t.creator_id,
-               t.category_id,
+               t.title,
                t.thread_type,
                t.thread_status,
-               t.content_warning_type,
                t.post_count,
                t.view_count,
                t.last_activity_at,
+               t.content_warning_type,
                t.is_sticky,
-               t.is_featured
+               t.is_featured,
+               t.is_deleted,
+               t.category_id,
+               t.creator_id,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
         FROM watch_threads wt
         INNER JOIN forum_threads t ON wt.thread_id = t.id
-        WHERE wt.id = :watchId AND wt.user_id = :userId
+        INNER JOIN forum_categories c ON t.category_id = c.id
+        WHERE wt.id = :watchId AND wt.user_id = :viewerId
+        AND t.is_deleted = false
     """)
     Mono<WatchThreadRecord> findWatchById(
         @Param("watchId") UUID watchId,
-        @Param("userId") UUID userId
+        @Param("viewerId") UUID viewerId,
+        @Param("isAdmin") boolean isAdmin,
+        @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+        @Param("isVerified") boolean isVerified
     );
 
     @Query("""
@@ -103,17 +110,19 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                wt.notification_enabled,
                wt.created_at as watched_at,
                t.id as thread_id,
-               t.title as thread_title,
-               t.creator_id,
-               t.category_id,
+               t.title,
                t.thread_type,
                t.thread_status,
-               t.content_warning_type,
                t.post_count,
                t.view_count,
                t.last_activity_at,
+               t.content_warning_type,
                t.is_sticky,
-               t.is_featured
+               t.is_featured,
+               t.is_deleted,
+               t.category_id,
+               t.creator_id,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
         FROM watch_threads wt
         INNER JOIN forum_threads t ON wt.thread_id = t.id
         INNER JOIN forum_categories c ON t.category_id = c.id

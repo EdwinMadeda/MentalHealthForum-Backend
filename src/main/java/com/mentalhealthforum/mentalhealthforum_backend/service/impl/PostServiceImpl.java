@@ -3,6 +3,8 @@ package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
@@ -13,7 +15,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.*;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.PostSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiException;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
-import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
+
 import com.mentalhealthforum.mentalhealthforum_backend.model.ThreadEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.PostEditHistoryEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.PostEntity;
@@ -80,14 +82,14 @@ public class PostServiceImpl implements PostService {
                 )
                 .flatMap(thread -> validateParentPost(thread, request.getParentPostId()))
                 .flatMap(thread -> createAndSavePost(request, userId, thread.getId()))
-                .flatMap(this::enrichSinglePostWithData)
+                .flatMap(post -> enrichSinglePostWithData(post, viewerContext))
                 .as(transactionalOperator::transactional);
     }
 
     @Override
     public Mono<PostResponse> getPost(UUID postId, ViewerContext viewerContext) {
         return findPostWithVisibility(postId, viewerContext)
-                .flatMap(this::enrichSinglePostWithData);
+                .flatMap(post -> enrichSinglePostWithData(post, viewerContext));
     }
 
     @Override
@@ -162,7 +164,7 @@ public class PostServiceImpl implements PostService {
 
                     return postEditHistoryRepository.save(history)
                             .then(postRepository.save(post))
-                            .flatMap(this::enrichSinglePostWithData);
+                            .flatMap(postEntity -> enrichSinglePostWithData(post, viewerContext));
                 },
                 null,
                 null
@@ -237,7 +239,7 @@ public class PostServiceImpl implements PostService {
 
                             return postEditHistoryRepository.save(history)
                                     .then(postRepository.save(post))
-                                    .flatMap(this::enrichSinglePostWithData);
+                                    .flatMap(postEntity -> enrichSinglePostWithData(post, viewerContext));
                         },
                         List.of(
                                 new ValidationRule(
@@ -413,7 +415,7 @@ public class PostServiceImpl implements PostService {
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichPostsWithBatchData(posts)
+                    return enrichPostsWithBatchData(posts, viewerContext)
                             .map(enriched -> {
 
                                 FilterMetadata<PostFilterDto> filters = buildPostFilters(enriched);
@@ -479,19 +481,27 @@ public class PostServiceImpl implements PostService {
      * Enriches a single post with author details.
      * Uses individual queries since only one post is being fetched.
      */
-    private Mono<PostResponse> enrichSinglePostWithData(PostEntity post) {
+    private Mono<PostResponse> enrichSinglePostWithData(
+            PostEntity post,
+            ViewerContext viewerContext
+    ) {
 
-        Mono<ThreadDetails> threadMono = post.getThreadId() != null
-                ? threadRepository.findById(post.getThreadId())
-                  .map(ThreadEntity::toThreadDetails)
-                  .defaultIfEmpty(ThreadEntity.defaultThread())
-                : Mono.just(ThreadEntity.defaultThread());
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
 
-        Mono<PostDetails> parentPostMono = post.getParentPostId() != null
-                ? postRepository.findById(post.getParentPostId())
-                .map(PostEntity::toPostDetails)
-                .defaultIfEmpty(PostEntity.defaultPost())
-                : Mono.just(PostEntity.defaultPost());
+        Mono<ThreadProjection> threadMono = post.getThreadId() != null
+                ? threadRepository.findThreadProjectionById(
+                        post.getThreadId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                    )
+                : Mono.just(ThreadProjection.EMPTY);
+
+        Mono<PostProjection> parentPostMono = post.getParentPostId() != null
+                ? postRepository.findPostProjectionById(
+                        post.getParentPostId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                    )
+                : Mono.just(PostProjection.EMPTY);
 
         // Get all userId maps
         List<UUID> allUserIds = Stream.of(post.getAuthorId(), post.getEditedByUserId())
@@ -500,9 +510,11 @@ public class PostServiceImpl implements PostService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserDetails>> usersMap = appUserRepository
-                .findAppUsersByKeycloakIds(allUserIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(
+                        allUserIds, viewerId, isAdmin, isModeratorOrAdmin
+                )
+                .collectMap(UserProjection::keycloak_id)
                 .defaultIfEmpty(new HashMap<>());
 
         return Mono.zip(
@@ -513,14 +525,25 @@ public class PostServiceImpl implements PostService {
                 usersMap
 
         ).map(tuple -> {
-                ThreadDetails thread = tuple.getT1();
-                PostDetails parentPost = tuple.getT2();
-                Map<UUID, UserDetails> users = tuple.getT3();
+                ThreadProjection thread = tuple.getT1();
+                PostProjection parentPost = tuple.getT2();
+                Map<UUID, UserProjection> users = tuple.getT3();
 
-                UserDetails author = users.getOrDefault(post.getAuthorId(), AppUserEntity.defaultUser());
-                UserDetails editor = users.getOrDefault(post.getEditedByUserId(), AppUserEntity.defaultUser());
+                UserProjection author = users.getOrDefault(post.getAuthorId(), null);
 
-                return mapResponseWithData(post, thread, parentPost, author, editor);
+                UserProjection editor = users.getOrDefault(post.getEditedByUserId(), null);
+
+            ThreadDetails threadDetails = thread.toThreadDetails();
+
+            PostDetails parentPostDetails = parentPost.toPostDetails();
+
+            UserDetails authorDetails = author != null ?
+                    author.toAnonymousUserDetails(post.getIsAnonymous(), post.getAnonymousIdentifier())
+                    : UserDetails.defaultUser();
+
+            UserDetails editorDetails = editor != null? editor.toUserDetails() : null;
+
+                return mapResponseWithData(post, threadDetails, parentPostDetails, authorDetails, editorDetails);
         });
 
     }
@@ -529,7 +552,10 @@ public class PostServiceImpl implements PostService {
      * Enriches a list of posts with author details using batch fetching.
      * Uses batch fetching to avoid N+1 queries.
      */
-    private Mono<EnrichedPostData> enrichPostsWithBatchData(List<PostEntity> posts){
+    private Mono<EnrichedPostData> enrichPostsWithBatchData(
+            List<PostEntity> posts,
+            ViewerContext viewerContext
+    ){
         if(posts.isEmpty()){
             return Mono.just(new EnrichedPostData(
                     List.of(),
@@ -538,6 +564,11 @@ public class PostServiceImpl implements PostService {
                     Map.of()
             ));
         }
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
 
         List<UUID> threadIds = posts.stream()
                 .map(PostEntity::getThreadId)
@@ -551,28 +582,16 @@ public class PostServiceImpl implements PostService {
                 .distinct()
                 .toList();
 
-        List<UUID> authorIds = posts.stream()
-                .map(PostEntity::getAuthorId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
-        List<UUID> editorIds = posts.stream()
-                .map(PostEntity::getEditedByUserId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
         // Batch fetch all threads
-        Mono<Map<UUID, ThreadDetails>> threadsMap = threadRepository
-                .findThreadsByIds(threadIds)
-                .collectMap(ThreadEntity::getId, ThreadEntity::toThreadDetails)
+        Mono<Map<UUID, ThreadProjection>> threadsMap = threadRepository
+                .findThreadProjectionsByIds(threadIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                .collectMap(ThreadProjection::thread_id)
                 .defaultIfEmpty(new HashMap<>());
 
         // Batch fetch all parent posts
-        Mono<Map<UUID, PostDetails>> parentPostsMap = postRepository
-                .findPostsByIds(parentPostIds)
-                .collectMap(PostEntity::getId, PostEntity::toPostDetails)
+        Mono<Map<UUID, PostProjection>> parentPostsMap = postRepository
+                .findPostProjectionsByIds(parentPostIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                .collectMap(PostProjection::post_id)
                 .defaultIfEmpty(new HashMap<>());
 
 
@@ -583,27 +602,38 @@ public class PostServiceImpl implements PostService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserDetails>> usersMap = appUserRepository
-                .findAppUsersByKeycloakIds(allUserIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                .collectMap(UserProjection::keycloak_id)
                 .defaultIfEmpty(new HashMap<>());
-
 
         return Mono.zip(threadsMap, parentPostsMap, usersMap)
                 .map(tuple -> {
-                    Map<UUID, ThreadDetails> threads = tuple.getT1();
-                    Map<UUID, PostDetails> parentPosts = tuple.getT2();
-                    Map<UUID, UserDetails> users =  tuple.getT3();
+                    Map<UUID, ThreadProjection> threads = tuple.getT1();
+                    Map<UUID, PostProjection> parentPosts = tuple.getT2();
+                    Map<UUID, UserProjection> users =  tuple.getT3();
 
                     List<PostResponse> responses = posts.stream()
                             .map(post -> {
 
-                                ThreadDetails thread = threads.getOrDefault(post.getThreadId(), ThreadEntity.defaultThread());
-                                PostDetails parentPost = parentPosts.getOrDefault(post.getParentPostId(), null);
-                                UserDetails author = users.getOrDefault(post.getAuthorId(), AppUserEntity.defaultUser());
-                                UserDetails editor = users.getOrDefault(post.getEditedByUserId(), null);
+                                ThreadProjection thread = threads.getOrDefault(post.getThreadId(), null);
 
-                                return mapResponseWithData(post, thread, parentPost, author, editor);
+                                PostProjection parentPost = parentPosts.getOrDefault(post.getParentPostId(), null);
+
+                                UserProjection author = users.getOrDefault(post.getAuthorId(), null);
+
+                                UserProjection editor = users.getOrDefault(post.getEditedByUserId(), null);
+
+
+                                ThreadDetails threadDetails = thread != null? thread.toMinimalThreadDetails() : ThreadDetails.defaultThread();
+
+                                PostDetails parentPostDetails = parentPost != null? parentPost.toMinimalPostDetails() : null;
+
+                                UserDetails authorDetails = author != null? author.toAnonymousMinimalUserDetails(post.getIsAnonymous(), post.getAnonymousIdentifier()) : UserDetails.defaultUser();
+
+                                UserDetails editorDetails = editor != null? editor.toMinimalUserDetails() : null;
+
+                                return mapResponseWithData(post, threadDetails, parentPostDetails, authorDetails, editorDetails);
                             })
                             .toList();
 
@@ -623,18 +653,19 @@ public class PostServiceImpl implements PostService {
      */
     private PostResponse mapResponseWithData(
         PostEntity post,
-        ThreadDetails thread,
-        PostDetails parentPost,
-        UserDetails author,
-        UserDetails editor
+        ThreadDetails threadDetails,
+        PostDetails parentPostDetails,
+        UserDetails authorDetails,
+        UserDetails editorDetails
     ) {
+
         return PostResponse.builder()
                 .id(post.getId())
 
-                .thread(thread)
-                .parentPost(parentPost)
+                .thread(threadDetails)
+                .parentPost(parentPostDetails)
 
-                .author(author)
+                .author(authorDetails)
                 .anonymousIdentifier(post.getAnonymousIdentifier())
 
                 .postType(post.getPostType())
@@ -649,7 +680,7 @@ public class PostServiceImpl implements PostService {
                 .editReason(post.getEditReasonType())
                 .editReasonCustomText(post.getEditReasonCustomText())
                 // .editedAt(post.getEditedAt()) // missing. Should be included in the entity
-                .editedBy(editor)
+                .editedBy(editorDetails)
 
                 .isAnonymous(post.getIsAnonymous())
                 .isDeleted(post.getIsDeleted())
@@ -665,8 +696,8 @@ public class PostServiceImpl implements PostService {
     private record EnrichedPostData(
             List<PostResponse> responses,
             List<PostEntity> posts,
-            Map<UUID, UserDetails> users,
-            Map<UUID, ThreadDetails> threads
+            Map<UUID, UserProjection> users,
+            Map<UUID, ThreadProjection> threads
     ){}
 
     /**
@@ -683,7 +714,7 @@ public class PostServiceImpl implements PostService {
         List<FilterOption> authorOptions = data.users.entrySet().stream()
                 .map(entry -> {
                     UUID authorId = entry.getKey();
-                    UserDetails author = entry.getValue();
+                    UserDetails author = entry.getValue().toUserDetails();
                     long count = authorCounts.getOrDefault(authorId, 0L);
                     return FilterOption.ofUser(
                             authorId,
@@ -707,7 +738,7 @@ public class PostServiceImpl implements PostService {
         List<FilterOption> threadOptions = data.threads.entrySet().stream()
                 .map(entry -> {
                     UUID threadId = entry.getKey();
-                    ThreadDetails thread = entry.getValue();
+                    ThreadDetails thread = entry.getValue().toThreadDetails();
                     long count = threadCounts.getOrDefault(threadId, 0L);
                     return FilterOption.ofEntity(
                         threadId,

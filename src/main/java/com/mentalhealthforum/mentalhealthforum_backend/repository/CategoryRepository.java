@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.repository;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryVisibilityRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryEntity;
 import org.springframework.data.r2dbc.repository.Query;
@@ -22,35 +23,6 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
     Mono<Boolean> existsByName(String name);
 
     Mono<Boolean> existsBySlug(String slug);
-
-    /**
-     * Batch fetch categories by IDs
-     */
-    @Query("SELECT * FROM forum_categories WHERE id IN (:ids)")
-    Flux<CategoryEntity> findCategoriesByIds(@Param("ids") List<UUID> ids);
-
-    @Query("""
-        SELECT c.id AS category_id,
-            category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS visible
-            FROM forum_categories c
-            WHERE c.id IN (:categoryIds)
-    """)
-    Flux<CategoryVisibilityRecord> checkCategoryVisibilityBatch(
-            @Param("categoryIds") List<UUID> categoryIds,
-            @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified
-    );
-
-    @Query("SELECT category_is_visible(:id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)")
-    Mono<Boolean> isCategoryVisible(
-            @Param("id") UUID id,
-            @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified
-    );
 
     @Query("""
         SELECT CASE WHEN COUNT(*) > 0 THEN true ELSE false END
@@ -259,6 +231,88 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
             @Param("isFocused") Boolean isFocused,
             @Param("search") String search
 
+    );
+
+
+    /**
+     * Batch fetch categories by IDs
+     */
+    @Query("SELECT * FROM forum_categories WHERE id IN (:ids)")
+    Flux<CategoryEntity> findCategoriesByIds(@Param("ids") List<UUID> ids);
+
+    @Query("""
+        SELECT c.id AS category_id,
+            category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS visible
+            FROM forum_categories c
+            WHERE c.id IN (:categoryIds)
+    """)
+    Flux<CategoryVisibilityRecord> checkCategoryVisibilityBatch(
+            @Param("categoryIds") List<UUID> categoryIds,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
+
+    @Query("SELECT category_is_visible(:id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)")
+    Mono<Boolean> isCategoryVisible(
+            @Param("id") UUID id,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
+
+    @Query("""
+            SELECT c.id,
+                   c.name,
+                   c.slug,
+                   c.description,
+                   c.color_theme,
+                   c.content_warning_type,
+                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view,
+            
+                   p.id AS parent_id,
+                   p.name AS parent_name,
+                   p.slug AS parent_slug,
+                   p.color_theme AS parent_color_theme
+            
+            FROM forum_categories c
+            LEFT JOIN forum_categories p ON c.parent_category_id = p.id
+            WHERE c.id = :categoryId
+            """)
+    Mono<CategoryProjection> findCategoryProjectionById(
+         @Param("categoryId") UUID categoryId,
+         @Param("viewerId") UUID viewerId,
+         @Param("isAdmin") boolean isAdmin,
+         @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+         @Param("isVerified") boolean isVerified
+    );
+
+    @Query("""
+            SELECT c.id,
+                   c.name,
+                   c.slug,
+                   c.description,
+                   c.color_theme,
+                   c.content_warning_type,
+                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view,
+            
+                   p.id AS parent_id,
+                   p.name AS parent_name,
+                   p.slug AS parent_slug,
+                   p.color_theme AS parent_color_theme
+            
+            FROM forum_categories c
+            LEFT JOIN forum_categories p ON c.parent_category_id = p.id
+            WHERE c.id IN (:categoryIds)
+            """)
+    Flux<CategoryProjection> findCategoryProjectionsByIds(
+            @Param("categoryIds") List<UUID> categoryIds,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
     );
 
 }

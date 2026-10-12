@@ -20,4 +20,15 @@ public enum ReportCategory  {
     ReportCategory(String displayName) {
         this.displayName = displayName;
     }
+
+    public static ReportCategory fromString(String value){
+        if(value == null){
+            return null;
+        }
+        try {
+            return ReportCategory.valueOf(value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 }

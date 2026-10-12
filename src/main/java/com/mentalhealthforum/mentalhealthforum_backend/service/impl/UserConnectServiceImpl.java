@@ -5,6 +5,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.UserConnectResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ConnectionStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ConnectionType;
@@ -25,6 +26,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Stream;
 
 @Service
 public class UserConnectServiceImpl implements UserConnectService {
@@ -61,7 +63,7 @@ public class UserConnectServiceImpl implements UserConnectService {
 
         return validateUserExists(targetUserId)
                 .then(checkOrCreateConnection(pair, viewerId))
-                .flatMap(connection -> enrichSingleConnectionWithData(connection, viewerId))
+                .flatMap(connection -> enrichSingleConnectionWithData(connection, viewerContext))
                 .as(transactionalOperator::transactional);
 
     }
@@ -84,7 +86,7 @@ public class UserConnectServiceImpl implements UserConnectService {
                     connection.setUpdatedAt(Instant.now());
                     return userConnectRepository.save(connection);
                 })
-                .flatMap(connection -> enrichSingleConnectionWithData(connection, user2))
+                .flatMap(connection -> enrichSingleConnectionWithData(connection, viewerContext))
                 .as(transactionalOperator::transactional);
 
     }
@@ -183,7 +185,7 @@ public class UserConnectServiceImpl implements UserConnectService {
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichConnectionsWithBatchData(connections, viewerId)
+                    return enrichConnectionsWithBatchData(connections, viewerContext)
                             .map(enriched ->
                                     new PaginatedResponse<>(enriched, page, size, totalCount, filters)
                             );
@@ -235,7 +237,7 @@ public class UserConnectServiceImpl implements UserConnectService {
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichConnectionsWithBatchData(connections, viewerId)
+                    return enrichConnectionsWithBatchData(connections, viewerContext)
                             .map(enriched ->
                                     new PaginatedResponse<>(enriched, page, size, totalCount, filters)
                             );
@@ -318,18 +320,40 @@ public class UserConnectServiceImpl implements UserConnectService {
      * Enriches a single connection with user details.
      * Uses individual queries since only one connection is being fetched.
      */
-    private Mono<UserConnectResponse> enrichSingleConnectionWithData(UserConnectEntity connection, UUID viewerId) {
-        UUID initiatedById = connection.getInitiatedBy();
-        UUID recipientId = connection.getRecipient();
+    private Mono<UserConnectResponse> enrichSingleConnectionWithData(UserConnectEntity connection, ViewerContext viewerContext) {
 
-        return Mono.zip(
-                appUserService.getUserDetails(initiatedById),
-                appUserService.getUserDetails(recipientId)
-        ).map(tuple -> {
-            UserDetails initiatorDetails = tuple.getT1();
-            UserDetails recipientDetails = tuple.getT2();
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
 
-            return  mapResponseWithData(connection, initiatorDetails, recipientDetails, viewerId);
+        // Get all userId maps
+        List<UUID> allUserIds = Stream.of(connection.getInitiatedBy(), connection.getRecipient())
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        // Batch fetch all users
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(
+                        allUserIds, viewerId, isAdmin, isModeratorOrAdmin
+                )
+                .collectMap(UserProjection::keycloak_id)
+                .defaultIfEmpty(new HashMap<>());
+
+        return usersMap.map(user -> {
+
+            UUID initiatedBy = connection.getInitiatedBy();
+            UUID recipientId = connection.getRecipient();
+
+            UserProjection initiator = user.getOrDefault(initiatedBy, null);
+            UserProjection recipient = user.getOrDefault(recipientId, null);
+
+            UserDetails initiatorDetails = initiator != null? initiator.toUserDetails() : UserDetails.defaultUser();
+
+            UserDetails recipientDetails = recipient != null? recipient.toUserDetails() : UserDetails.defaultUser();
+
+            return mapResponseWithData(connection, initiatorDetails, recipientDetails, viewerId);
+
         });
     }
 
@@ -339,42 +363,50 @@ public class UserConnectServiceImpl implements UserConnectService {
      */
     private Mono<List<UserConnectResponse>> enrichConnectionsWithBatchData(
         List<UserConnectEntity> connections,
-        UUID viewerId){
+        ViewerContext viewerContext
+    ){
 
         if(connections.isEmpty()){
             return Mono.just(List.of());
         }
 
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+
         // Extract all user IDs that need to be fetched
-        Set<UUID> userIds = new HashSet<>();
-        for(UserConnectEntity connection : connections){
-            userIds.add(connection.getInitiatedBy());
-            userIds.add(connection.getRecipient());
-        }
+        List<UUID> allUserIds = connections.stream()
+                .flatMap(connection -> Stream.of(connection.getInitiatedBy(), connection.getRecipient()))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
 
-        List<UUID> userIdList = new ArrayList<>(userIds);
-
-        // Batch fetch all user details
-        Mono<Map<UUID, UserDetails>> userDetailsMap = appUserRepository
-                .findAppUsersByKeycloakIds(userIdList)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        // Batch fetch all users
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                .collectMap(UserProjection::keycloak_id)
                 .defaultIfEmpty(new HashMap<>());
 
-        return userDetailsMap
-                .map(userDetails -> {
-                    return connections.stream()
-                            .map(connection -> {
-                                UUID initiatedBy = connection.getInitiatedBy();
-                                UUID recipientId = connection.getRecipient();
 
-                                UserDetails initiatorDetails = userDetails.get(initiatedBy);
-                                UserDetails recipientDetails = userDetails.get(recipientId);
+        return usersMap
+                .map(user ->
+                        connections.stream()
+                                .map(connection -> {
+                                    UUID initiatedBy = connection.getInitiatedBy();
+                                    UUID recipientId = connection.getRecipient();
 
-                                return mapResponseWithData(connection, initiatorDetails, recipientDetails, viewerId);
+                                    UserProjection initiator = user.getOrDefault(initiatedBy, null);
+                                    UserProjection recipient = user.getOrDefault(recipientId, null);
 
-                            })
-                            .toList();
-                });
+                                    UserDetails initiatorDetails = initiator != null? initiator.toUserDetails() : UserDetails.defaultUser();
+
+                                    UserDetails recipientDetails = recipient != null? recipient.toUserDetails() : UserDetails.defaultUser();
+
+                                    return mapResponseWithData(connection, initiatorDetails, recipientDetails, viewerId);
+
+                                })
+                                .toList()
+                );
 
     }
 

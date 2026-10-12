@@ -1,6 +1,5 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.timezone.TimezoneDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.AccountStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
@@ -9,7 +8,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.RealmRole;
 import lombok.*;
 
 import java.time.Instant;
-import java.util.Set;
 import java.util.UUID;
 
 /**

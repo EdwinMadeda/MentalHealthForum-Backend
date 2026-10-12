@@ -15,4 +15,15 @@ public enum ReportStatus {
     ReportStatus(String displayName) {
         this.displayName = displayName;
     }
+
+    public static ReportStatus fromString(String value){
+        if(value == null){
+            return null;
+        }
+        try {
+            return ReportStatus.valueOf(value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 }

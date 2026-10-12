@@ -1,38 +1,54 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.discovery;
 
-import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ContentWarningType;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadStatus;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadType;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
 
 import java.time.Instant;
 import java.util.UUID;
 
 public record BookmarkedThreadRecord(
+    // Bookmark fields
     UUID bookmark_id,
+    String bookmark_notes,
+    Instant bookmarked_at,
+
+    // Thread fields (what ThreadProjection needs)
     UUID thread_id,
     String title,
-    UUID category_id,
-    UUID creator_id,
+    String thread_type,
+    String thread_status,
+
     Integer post_count,
     Integer view_count,
     Instant last_activity_at,
-    String thread_status,
-    String thread_type,
+
     String content_warning_type,
-    Instant bookmarked_at,
-    String bookmark_notes
+    Boolean is_sticky,
+    Boolean is_featured,
+    Boolean is_deleted,
+
+    UUID category_id,
+    UUID creator_id,
+
+    Boolean can_view
+
 ) {
-    public ThreadDetails toThreadDetails(){
-        return ThreadDetails.builder()
-                .id(thread_id)
-                .title(title)
-                .threadType(ThreadType.fromString(thread_type))
-                .threadStatus(ThreadStatus.fromString(thread_status))
-                .postCount(post_count)
-                .viewCount(view_count)
-                .lastActivityAt(last_activity_at)
-                .contentWarningType(ContentWarningType.fromString(content_warning_type))
-                .build();
+    public ThreadProjection toThreadProjection() {
+        return new ThreadProjection(
+                thread_id,
+                title,
+                thread_type,
+                thread_status,
+                post_count,
+                view_count,
+                last_activity_at,
+                content_warning_type,
+                is_sticky,
+                is_featured,
+                is_deleted,
+                category_id,
+                creator_id,
+                can_view
+        );
     }
+
 }

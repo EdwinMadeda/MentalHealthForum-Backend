@@ -5,16 +5,16 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.BookmarkCountRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.BookmarkStatusRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.WatchStatusRecord;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagResponse;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagWithCategoryId;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.*;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.ThreadFilterDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.AddContentWarningRequest;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.*;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.*;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.ThreadSortField;
@@ -951,8 +951,15 @@ public class ThreadServiceImpl implements ThreadService {
      * Enriches a single thread with all related data using batch fetching.
      * Uses the same batch approach as the listing endpoint.
      */
-    private Mono<ThreadResponse> enrichSingleThreadWithData(ThreadEntity thread, ViewerContext viewerContext) {
-        UUID threadId = thread.getId();
+    private Mono<ThreadResponse> enrichSingleThreadWithData(
+            ThreadEntity thread,
+            ViewerContext viewerContext
+    ) {
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
 
         // Get all userId maps
         List<UUID> allUserIds = Stream.of(thread.getCreatorId(), thread.getResolvedByUserId(), thread.getLockedBy())
@@ -961,9 +968,10 @@ public class ThreadServiceImpl implements ThreadService {
                 .toList();
 
         return Mono.zip(
-                categoryRepository.findById(thread.getCategoryId())
-                        .map(CategoryEntity::toCategoryDetails)
-                        .defaultIfEmpty(CategoryEntity.defaultCategory()),
+                categoryRepository.findCategoryProjectionById(
+                            thread.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                        )
+                        .defaultIfEmpty(CategoryProjection.EMPTY),
 
                 categoryTagRepository.findByCategoryId(thread.getCategoryId())
                         .map(CategoryTagEntity::toCategoryTagDetails)
@@ -976,30 +984,56 @@ public class ThreadServiceImpl implements ThreadService {
                 bookmarkService.getBookmarkCountForThread(thread.getId(), viewerContext)
                         .defaultIfEmpty(0L),
 
-                watchThreadService.isWatchingThread(threadId, viewerContext)
+                watchThreadService.isWatchingThread(thread.getId(), viewerContext)
                         .defaultIfEmpty(false),
 
-                appUserRepository.findAppUsersByKeycloakIds(allUserIds)
-                        .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+                postRepository.findPostProjectionById(
+                                thread.getBestAnswerPostId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                        )
+                        .defaultIfEmpty(PostProjection.EMPTY),
+
+                appUserRepository.findUserProjectionsByKeycloakIds(
+                            allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                        .collectMap(UserProjection::keycloak_id)
                         .defaultIfEmpty(new HashMap<>())
 
-
         ).map(tuple -> {
-            CategoryDetails category = tuple.getT1();
+            CategoryProjection category = tuple.getT1();
             List<CategoryTagDetails> categoryTags = tuple.getT2();
             Boolean isBookmarked = tuple.getT3();
             Long bookmarkCount = tuple.getT4();
             Boolean isWatched = tuple.getT5();
-            Map<UUID, UserDetails> users = tuple.getT6();
+            PostProjection bestAnswerPost = tuple.getT6();
+            Map<UUID, UserProjection> users = tuple.getT7();
+
+            UserProjection creator =  users.getOrDefault(thread.getCreatorId(), null);
+
+            UserProjection resolvedBy = users.getOrDefault(thread.getResolvedByUserId(), null);
+
+            UserProjection lockedBy = users.getOrDefault(thread.getLockedBy(), null);
+
+
+            CategoryDetails categoryDetails = category.id() != null ? category.toCategoryDetailsWithParent() : CategoryDetails.defaultCategory();
+
+            PostDetails bestAnswerPostDetails = bestAnswerPost.post_id() != null ? bestAnswerPost.toPostDetails() : null;
+
+            UserDetails creatorDetails = creator != null ? creator.toUserDetails() : UserDetails.defaultUser();
+
+            UserDetails resolvedByDetails = resolvedBy != null ? resolvedBy.toUserDetails() : null;
+
+            UserDetails lockedByDetails = lockedBy != null ? lockedBy.toUserDetails() : null;
 
             return mapResponseWithData(
                     thread,
-                    category,
+                    categoryDetails,
                     categoryTags,
                     isBookmarked,
                     bookmarkCount,
                     isWatched,
-                    users
+                    bestAnswerPostDetails,
+                    creatorDetails,
+                    resolvedByDetails,
+                    lockedByDetails
             );
         });
     }
@@ -1023,6 +1057,11 @@ public class ThreadServiceImpl implements ThreadService {
             ));
         }
 
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
+
         // Extract IDs for batch fetching
         List<UUID> categoryIds = threads.stream()
                 .map(ThreadEntity::getCategoryId)
@@ -1036,10 +1075,21 @@ public class ThreadServiceImpl implements ThreadService {
                 .distinct()
                 .toList();
 
+        List<UUID> bestAnswerPostIds = threads.stream()
+                .map(ThreadEntity::getBestAnswerPostId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
         // Batch fetch all data in parallel
-        Mono<Map<UUID, CategoryDetails>> categoriesMap =
-                categoryRepository.findCategoriesByIds(categoryIds)
-                        .collectMap(CategoryEntity::getId, CategoryEntity::toCategoryDetails);
+        Mono<Map<UUID, CategoryProjection>> categoriesMap =
+                categoryRepository.findCategoryProjectionsByIds(categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                        .collectMap(CategoryProjection::id);
+
+        // Batch fetch category tags for all categories
+        Mono<List<CategoryTagWithCategoryId>> flatTagsListMono = categoryTagRepository
+                .findTagsByCategoryId(categoryIds)
+                .collectList();
 
         Mono<Map<UUID, Boolean>> bookmarkStatusMap =
                 threadBookmarkRepository.findBookmarkStatusForThreads(currentUserId, threadIds)
@@ -1056,10 +1106,10 @@ public class ThreadServiceImpl implements ThreadService {
                         .collectMap(WatchStatusRecord::thread_id, WatchStatusRecord::is_watched)
                         .defaultIfEmpty(new HashMap<>());
 
-        // Batch fetch category tags for all categories
-        Mono<List<CategoryTagWithCategoryId>> flatTagsListMono = categoryTagRepository
-                .findTagsByCategoryId(categoryIds)
-                .collectList();
+
+        Mono<Map<UUID, PostProjection>> bestAnswerPostsMap =
+                postRepository.findPostProjectionsByIds(bestAnswerPostIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                        .collectMap(PostProjection::post_id);
 
         // Get all userId maps
         List<UUID> allUserIds = threads.stream()
@@ -1068,25 +1118,28 @@ public class ThreadServiceImpl implements ThreadService {
                 .distinct()
                 .toList();
 
-        Mono<Map<UUID, UserDetails>>  usersMap =
-                appUserRepository.findAppUsersByKeycloakIds(allUserIds)
-                        .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        Mono<Map<UUID, UserProjection>>  usersMap =
+                appUserRepository.findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                        .collectMap(UserProjection::keycloak_id)
                         .defaultIfEmpty(new HashMap<>());
 
         return Mono.zip(
                 categoriesMap,
+                flatTagsListMono,
                 bookmarkStatusMap,
                 bookmarkCountMap,
                 watchStatusMap,
-                flatTagsListMono,
+                bestAnswerPostsMap,
                 usersMap
         ).map(tuple -> {
-            Map<UUID, CategoryDetails> categories = tuple.getT1();
-            Map<UUID, Boolean> bookmarkStatus = tuple.getT2();
-            Map<UUID, Long> bookmarkCount = tuple.getT3();
-            Map<UUID, Boolean> watchStatus = tuple.getT4();
-            List<CategoryTagWithCategoryId> flatTagsList = tuple.getT5();
-            Map<UUID, UserDetails> users = tuple.getT6();
+            Map<UUID, CategoryProjection> categories = tuple.getT1();
+            List<CategoryTagWithCategoryId> flatTagsList = tuple.getT2();
+            Map<UUID, Boolean> bookmarkStatus = tuple.getT3();
+            Map<UUID, Long> bookmarkCount = tuple.getT4();
+            Map<UUID, Boolean> watchStatus = tuple.getT5();
+            Map<UUID, PostProjection> bestAnswerPosts = tuple.getT6();
+            Map<UUID, UserProjection> users = tuple.getT7();
+
 
             Map<UUID, List<CategoryTagDetails>> categoryTags = flatTagsList.stream()
                     .collect(Collectors.groupingBy(
@@ -1097,15 +1150,50 @@ public class ThreadServiceImpl implements ThreadService {
 
 
             List<ThreadResponse> responses = threads.stream()
-                    .map(thread -> mapResponseWithData(
-                            thread,
-                            categories.get(thread.getCategoryId()),
-                            categoryTags.getOrDefault(thread.getCategoryId(), List.of()),
-                            bookmarkStatus.getOrDefault(thread.getId(), false),
-                            bookmarkCount.getOrDefault(thread.getId(), 0L),
-                            watchStatus.getOrDefault(thread.getId(), false),
-                            users
-                    ))
+                    .map(thread -> {
+
+                        CategoryProjection category = categories.getOrDefault(thread.getCategoryId(), null);
+
+                        PostProjection bestAnswerPost = bestAnswerPosts.getOrDefault(thread.getBestAnswerPostId(), PostProjection.EMPTY);
+
+                        UserProjection creator =  users.getOrDefault(thread.getCreatorId(), null);
+
+                        UserProjection resolvedBy = users.getOrDefault(thread.getResolvedByUserId(), null);
+
+                        UserProjection lockedBy = users.getOrDefault(thread.getLockedBy(), null);
+
+
+                        CategoryDetails categoryDetails = category != null ? category.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
+
+                        List<CategoryTagDetails> categoryTagsDetails = categoryTags.getOrDefault(thread.getCategoryId(), List.of());
+
+                        Boolean isBookmarked = bookmarkStatus.getOrDefault(thread.getId(), false);
+
+                        Long bookmarkCountDetail =  bookmarkCount.getOrDefault(thread.getId(), 0L);
+
+                        Boolean isWatched =  watchStatus.getOrDefault(thread.getId(), false);
+
+                        PostDetails bestAnswerPostDetails = bestAnswerPost.post_id() != null ? bestAnswerPost.toMinimalPostDetails() : null;
+
+                        UserDetails creatorDetails = creator != null ? creator.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                        UserDetails resolvedByDetails = resolvedBy != null ? resolvedBy.toMinimalUserDetails() : null;
+
+                        UserDetails lockedByDetails = lockedBy != null ? lockedBy.toMinimalUserDetails() : null;
+
+                        return mapResponseWithData(
+                                thread,
+                                categoryDetails,
+                                categoryTagsDetails,
+                                isBookmarked,
+                                bookmarkCountDetail,
+                                isWatched,
+                                bestAnswerPostDetails,
+                                creatorDetails,
+                                resolvedByDetails,
+                                lockedByDetails
+                        );
+                    })
                     .toList();
 
             return new EnrichedThreadData(
@@ -1127,17 +1215,10 @@ public class ThreadServiceImpl implements ThreadService {
             Boolean isBookmarked,
             Long bookmarkCount,
             Boolean isWatched,
-            Map<UUID, UserDetails> users) {
-
-        UserDetails creator =  users.getOrDefault(thread.getCreatorId(), AppUserEntity.defaultUser());
-        UserDetails resolvedBy = thread.getResolvedByUserId() != null
-                ? users.getOrDefault(thread.getResolvedByUserId(), AppUserEntity.defaultUser())
-                : null;
-
-        UserDetails lockedBy = thread.getLockedBy() != null
-                ? users.getOrDefault(thread.getLockedBy(), AppUserEntity.defaultUser())
-                : null;
-
+            PostDetails bestAnswerPostDetails,
+            UserDetails creatorDetails,
+            UserDetails resolvedByDetails,
+            UserDetails lockedByDetails) {
 
         return ThreadResponse.builder()
                 .id(thread.getId())
@@ -1149,7 +1230,7 @@ public class ThreadServiceImpl implements ThreadService {
                 .title(thread.getTitle())
 
                 // Creator reference
-                .creator(creator)
+                .creator(creatorDetails)
 
                 .threadType(thread.getThreadType())
                 .threadStatus(thread.getThreadStatus())
@@ -1166,13 +1247,13 @@ public class ThreadServiceImpl implements ThreadService {
                 .postCount(thread.getPostCount())
                 .viewCount(thread.getViewCount())
 
-                .bestAnswerPostId(thread.getBestAnswerPostId())
+                .bestAnswerPost(bestAnswerPostDetails)
                 .resolvedAt(thread.getResolvedAt())
-                .resolvedBy(resolvedBy)
+                .resolvedBy(resolvedByDetails)
 
                 // lock metadata
                 .lockReason(thread.getLockReason())
-                .lockedBy(lockedBy)
+                .lockedBy(lockedByDetails)
                 .lockedAt(thread.getLockedAt())
                 .lockExpiresAt(thread.getLockExpiresAt())
 
@@ -1189,15 +1270,16 @@ public class ThreadServiceImpl implements ThreadService {
     private record EnrichedThreadData(
             List<ThreadResponse> responses,
             List<ThreadEntity> threads,
-            Map<UUID, CategoryDetails> categories,
+            Map<UUID, CategoryProjection> categories,
             List<CategoryTagWithCategoryId> flatTags,
-            Map<UUID, UserDetails> users
+            Map<UUID, UserProjection> users
     ) {}
 
     private FilterMetadata<ThreadFilterDto> buildThreadFilters(EnrichedThreadData data) {
         // Build creator options
         List<FilterOption> creatorOptions = data.users().values().stream()
-                .map(creator -> {
+                .map(entry -> {
+                    UserDetails creator = entry.toUserDetails();
                     long count = data.threads.stream()
                             .filter(thread -> thread.getCreatorId().equals(creator.getUserId()))
                             .count();
@@ -1216,7 +1298,8 @@ public class ThreadServiceImpl implements ThreadService {
 
         // Build category options
         List<FilterOption> categoryOptions = data.categories().values().stream()
-                .map(category -> {
+                .map(entry -> {
+                    CategoryDetails category = entry.toCategoryDetails();
                     long count = data.threads.stream()
                             .filter(thread -> thread.getCategoryId().equals(category.getId()))
                             .count();

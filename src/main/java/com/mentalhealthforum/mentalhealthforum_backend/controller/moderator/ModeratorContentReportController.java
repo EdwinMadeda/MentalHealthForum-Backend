@@ -10,8 +10,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.ReportTargetType;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.Severity;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.ReportSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.service.JwtClaimsExtractor;
-import com.mentalhealthforum.mentalhealthforum_backend.service.ReportService;
-import io.swagger.v3.oas.annotations.Parameter;
+import com.mentalhealthforum.mentalhealthforum_backend.service.ContentReportService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,13 +25,13 @@ import java.util.UUID;
 @RequestMapping("api/moderator/forum/content-reports")
 public class ModeratorContentReportController {
 
-    private final ReportService reportService;
+    private final ContentReportService contentReportService;
     private final JwtClaimsExtractor jwtClaimsExtractor;
 
     public ModeratorContentReportController(
-            ReportService reportService,
+            ContentReportService contentReportService,
             JwtClaimsExtractor jwtClaimsExtractor) {
-        this.reportService = reportService;
+        this.contentReportService = contentReportService;
         this.jwtClaimsExtractor = jwtClaimsExtractor;
     }
 
@@ -59,7 +58,7 @@ public class ModeratorContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.getAllReports(page, size, reporterId, reportedUserId, threadId, postId, targetType, status, category, severity, assignedTo, reviewedBy, search, sortBy, sortDirection, viewerContext)
+        return contentReportService.getAllReports(page, size, reporterId, reportedUserId, threadId, postId, targetType, status, category, severity, assignedTo, reviewedBy, search, sortBy, sortDirection, viewerContext)
                 .map(reports->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content reports retrieved successfully", reports)));
     }
@@ -71,7 +70,7 @@ public class ModeratorContentReportController {
             ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.getReportById(reportId, viewerContext)
+        return contentReportService.getReportById(reportId, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report retrieved successfully", report)));
     }
@@ -84,7 +83,7 @@ public class ModeratorContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.assignReport(reportId, moderatorId, viewerContext)
+        return contentReportService.assignReport(reportId, moderatorId, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report assigned successfully", report)));
     }
@@ -97,7 +96,7 @@ public class ModeratorContentReportController {
             ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.resolveReport(reportId, request, viewerContext)
+        return contentReportService.resolveReport(reportId, request, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report resolved successfully", report)));
     }
@@ -110,7 +109,7 @@ public class ModeratorContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.dismissReport(reportId, request, viewerContext)
+        return contentReportService.dismissReport(reportId, request, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report dismissed successfully", report)));
     }
@@ -123,7 +122,7 @@ public class ModeratorContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.escalateReport(reportId, request, viewerContext)
+        return contentReportService.escalateReport(reportId, request, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report escalated successfully", report)));
     }
@@ -136,7 +135,7 @@ public class ModeratorContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.updateReportDetails(reportId, request, viewerContext)
+        return contentReportService.updateReportDetails(reportId, request, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report details updated successfully", report)));
     }
@@ -150,7 +149,7 @@ public class ModeratorContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.getUserReportHistory(userId, viewerContext)
+        return contentReportService.getUserReportHistory(userId, viewerContext)
                 .map(history ->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content user report history retrieved successfully", history)));
     }
@@ -163,7 +162,7 @@ public class ModeratorContentReportController {
     ){
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
-        return reportService.getModerationActionTemplates(viewerContext)
+        return contentReportService.getModerationActionTemplates(viewerContext)
                 .collectList()
                 .map(templates ->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Moderation action templates retrieved successfully", templates)));
@@ -175,7 +174,7 @@ public class ModeratorContentReportController {
     ){
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
-        return reportService.getDismissalReasonTemplates(viewerContext)
+        return contentReportService.getDismissalReasonTemplates(viewerContext)
                 .collectList()
                 .map(templates ->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Dismissal reason templates retrieved successfully", templates)));

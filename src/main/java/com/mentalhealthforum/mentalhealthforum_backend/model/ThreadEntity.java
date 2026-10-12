@@ -143,25 +143,9 @@ public class ThreadEntity {
     }
 
 
-    public static ThreadDetails defaultThread() {
-        return ThreadDetails.builder()
-                .id(null)
-                .title(null)
-                .threadType(null)
-                .threadStatus(null)
-                .postCount(null)
-                .viewCount(null)
-                .lastActivityAt(null)
-                .contentWarningType(null)
-                .isSticky(null)
-                .isFeatured(null)
-                // .isOpen(null)   // PRIVACY/DESIGN: deferred
-                .build();
-    }
 
-    public boolean isOpen(){
-        return threadStatus == ThreadStatus.OPEN && !isDeleted;
-    }
+
+    public boolean isOpen(){return threadStatus == ThreadStatus.OPEN && !isDeleted;}
 
     public boolean isResolved(){
         return threadStatus == ThreadStatus.RESOLVED;

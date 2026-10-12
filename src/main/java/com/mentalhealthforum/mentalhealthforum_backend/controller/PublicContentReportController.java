@@ -9,8 +9,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.ReportStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ReportTargetType;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.ReportSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.service.JwtClaimsExtractor;
-import com.mentalhealthforum.mentalhealthforum_backend.service.ReportService;
-import io.swagger.v3.oas.annotations.Parameter;
+import com.mentalhealthforum.mentalhealthforum_backend.service.ContentReportService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,13 +25,13 @@ import java.util.UUID;
 @RequestMapping("api/forum/content-reports")
 public class PublicContentReportController {
 
-    private final ReportService reportService;
+    private final ContentReportService contentReportService;
     private final JwtClaimsExtractor jwtClaimsExtractor;
 
     public PublicContentReportController(
-            ReportService reportService,
+            ContentReportService contentReportService,
             JwtClaimsExtractor jwtClaimsExtractor) {
-        this.reportService = reportService;
+        this.contentReportService = contentReportService;
         this.jwtClaimsExtractor = jwtClaimsExtractor;
     }
 
@@ -45,7 +44,7 @@ public class PublicContentReportController {
             ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.createThreadReport(request, viewerContext)
+        return contentReportService.createThreadReport(request, viewerContext)
                 .map(report-> ResponseEntity.status(HttpStatus.CREATED)
                         .body(new StandardSuccessResponse<>("Thread report submitted successfully", report)));
     }
@@ -57,7 +56,7 @@ public class PublicContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.createPostReport(request, viewerContext)
+        return contentReportService.createPostReport(request, viewerContext)
                 .map(report-> ResponseEntity.status(HttpStatus.CREATED)
                         .body(new StandardSuccessResponse<>("Post report submitted successfully", report)));
     }
@@ -69,7 +68,7 @@ public class PublicContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.createUserReport(request, viewerContext)
+        return contentReportService.createUserReport(request, viewerContext)
                 .map(report-> ResponseEntity.status(HttpStatus.CREATED)
                         .body(new StandardSuccessResponse<>("User report submitted successfully", report)));
     }
@@ -88,7 +87,7 @@ public class PublicContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.getOwnReports(page, size, targetType, status, category, search, sortBy, sortDirection, viewerContext)
+        return contentReportService.getOwnReports(page, size, targetType, status, category, search, sortBy, sortDirection, viewerContext)
                 .map(reports->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content reports retrieved successfully", reports)));
     }
@@ -100,7 +99,7 @@ public class PublicContentReportController {
             ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.getReportById(reportId, viewerContext)
+        return contentReportService.getReportById(reportId, viewerContext)
                 .map(report->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report retrieved successfully", report)));
     }
@@ -113,7 +112,7 @@ public class PublicContentReportController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return reportService.getOwnReportHistory(viewerContext)
+        return contentReportService.getOwnReportHistory(viewerContext)
                 .map(history ->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Content report history retrieved successfully", history)));
     }
@@ -123,7 +122,7 @@ public class PublicContentReportController {
     @GetMapping("/templates")
     public Mono<ResponseEntity<StandardSuccessResponse<List<ReportTemplateResponse>>>> getReportTemplates(){
 
-        return reportService.getReportTemplates()
+        return contentReportService.getReportTemplates()
                 .collectList()
                 .map(templates ->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Report templates retrieved successfully", templates)));
@@ -134,7 +133,7 @@ public class PublicContentReportController {
             @PathVariable ReportCategory category
     ){
 
-        return reportService.getReportTemplatesByCategory(category)
+        return contentReportService.getReportTemplatesByCategory(category)
                 .collectList()
                 .map(templates ->
                         ResponseEntity.ok(new StandardSuccessResponse<>("Report templates retrieved successfully", templates)));

@@ -14,9 +14,22 @@ public class PostDetails {
     private UUID id;
     private String content;
     private PostType postType;
-//    private UserDetails author;
+    private UserDetails author;
     private Boolean isDeleted;
     private Boolean isAnonymous;
-    private String anonymousIdentifier;
     private Instant createdAt;
+    private Boolean canView;
+
+    public static PostDetails defaultPost() {
+        return PostDetails.builder()
+                .id(null)
+                .content(null)
+                .postType(null)
+                .author(null)
+                .isDeleted(null)
+                .isAnonymous(null)
+                .createdAt(null)
+                .canView(null)
+                .build();
+    }
 }

@@ -1,7 +1,5 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service;
 
-import com.mentalhealthforum.mentalhealthforum_backend.contants.AppConstants;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.OnboardingStage;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.UserDoesNotExistException;
 import com.mentalhealthforum.mentalhealthforum_backend.model.AdminInvitationEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.*;
@@ -15,7 +13,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 
 @Component
 public class DatabaseCleanupTask {

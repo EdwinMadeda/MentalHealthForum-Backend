@@ -129,5 +129,4 @@ public interface AppUserService {
      */
     Mono<UserResponse> updateLocalProfile(String userId, ViewerContext viewerContext, UpdateUserProfileRequest updateUserProfileRequest);
 
-    Mono<UserDetails> getUserDetails(UUID userId);
 }

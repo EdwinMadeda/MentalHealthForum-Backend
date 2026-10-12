@@ -3,6 +3,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMe
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagResponse;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ContentWarningType;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadStatus;
@@ -44,9 +45,10 @@ public class ThreadResponse {
     private Integer postCount;
     private Integer viewCount;
 
-    private UUID bestAnswerPostId;
+    // Best answer reference (nested)
+    private PostDetails bestAnswerPost;
 
-    // User references (nested
+    // User reference (nested
     private UserDetails resolvedBy;  // ResolvedBy reference
     private Instant resolvedAt;
 

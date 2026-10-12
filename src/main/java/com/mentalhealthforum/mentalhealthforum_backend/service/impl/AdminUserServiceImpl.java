@@ -255,7 +255,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .flatMap(adminCreateUserResponse ->
                                 getAvailableGroups(GroupContext.REISSUE, adminCreateUserResponse.userId(), viewerContext)
                                     .flatMap(availableGroups ->
-                                            userAuditService.getRecentUserHistory(UUID.fromString(adminCreateUserResponse.userId()))
+                                            userAuditService.getRecentUserHistory(UUID.fromString(adminCreateUserResponse.userId()), viewerContext)
                                                     .collectList()
                                                     .map(history ->
                                                             new OperationResponse<>(
@@ -377,7 +377,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                                 .map(keycloakUserDtoMapper::mapToKeycloakUserDto)
                                 .orElseThrow(() -> new UserDoesNotExistException("Failed to retrieve user")))
                         .subscribeOn(Schedulers.boundedElastic())
-                        .flatMap(adminInvitationService::updateInvitation)
+                        .flatMap(keycloakUserDto -> adminInvitationService.updateInvitation(keycloakUserDto, viewerContext))
                         .thenReturn(ctx))
                 // Reset invitation flags so the new temp password works
                 .flatMap(ctx -> adminInvitationRepository.findByKeycloakId(UUID.fromString(ctx.userId))
@@ -413,7 +413,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         .flatMap(adminCreateUserResponse ->
                                 getAvailableGroups(GroupContext.REISSUE, adminCreateUserResponse.userId(), viewerContext)
                                         .flatMap(availableGroups ->
-                                                userAuditService.getRecentUserHistory(userUUID)
+                                                userAuditService.getRecentUserHistory(userUUID, viewerContext)
                                                         .collectList()
                                                         .map(history ->
                                                                 new OperationResponse<>(
@@ -480,11 +480,11 @@ public class AdminUserServiceImpl implements AdminUserService {
                                                 }
                                         );
                             })
-                            .flatMap(adminInvitationService::updateInvitation)
+                            .flatMap(keycloakUserDto -> adminInvitationService.updateInvitation(keycloakUserDto, viewerContext))
                             .flatMap(pendingAdminInviteResponse ->
                                     getAvailableGroups(GroupContext.PENDING, pendingAdminInviteResponse.getUserId().toString(), viewerContext)
                                             .flatMap(availableGroups ->
-                                                    userAuditService.getRecentUserHistory(pendingAdminInviteResponse.getUserId())
+                                                    userAuditService.getRecentUserHistory(pendingAdminInviteResponse.getUserId(), viewerContext)
                                                             .collectList()
                                                             .map(history ->
                                                                     new OperationResponse<>(
@@ -552,7 +552,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                                             .flatMap(userResponse ->
                                                     getAvailableGroups(GroupContext.SYNCED, userResponse.getUserId().toString(), viewerContext)
                                                             .flatMap(availableGroups ->
-                                                                    userAuditService.getRecentUserHistory(userResponse.getUserId())
+                                                                    userAuditService.getRecentUserHistory(userResponse.getUserId(), viewerContext)
                                                                             .collectList()
                                                                             .map(history ->
                                                                                     new OperationResponse<>(
@@ -658,7 +658,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                             .flatMap(userResponse ->
                                  getAvailableGroups(GroupContext.SYNCED, userId, viewerContext)
                                         .flatMap(availableGroups ->
-                                                userAuditService.getRecentUserHistory(userUUID)
+                                                userAuditService.getRecentUserHistory(userUUID, viewerContext)
                                                         .collectList()
                                                         .map(history ->
                                                             new AdminUserDetailsDto<>(
@@ -689,7 +689,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         ));
                     }
 
-                    return  adminInvitationService.getPendingInvite(userId)
+                    return  adminInvitationService.getPendingInvite(userId, viewerContext)
                             .flatMap(pendingAdminInviteResponse -> {
                                 String currentGroupPath = adminManager.getUserPrimaryGroupPath(userId);
 
@@ -697,7 +697,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
                                 return getAvailableGroups(GroupContext.PENDING, userId, viewerContext)
                                             .flatMap(availableGroups ->
-                                                    userAuditService.getUserHistoryList(userUUID)
+                                                    userAuditService.getUserHistoryList(userUUID, viewerContext)
                                                             .collectList()
                                                             .map(history ->
                                                                 new AdminUserDetailsDto<>(

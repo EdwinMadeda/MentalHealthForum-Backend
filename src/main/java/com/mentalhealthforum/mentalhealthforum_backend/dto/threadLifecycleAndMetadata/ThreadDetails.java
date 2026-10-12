@@ -31,5 +31,25 @@ public class ThreadDetails {
     private Boolean isFeatured;
 
     // Thread settings
-//    private Boolean isOpen; // PRIVACY/DESIGN: deferred to projection sweep
+     private Boolean isOpen;
+
+     private Boolean canView;
+
+
+    public static ThreadDetails defaultThread() {
+        return ThreadDetails.builder()
+                .id(null)
+                .title(null)
+                .threadType(null)
+                .threadStatus(null)
+                .postCount(null)
+                .viewCount(null)
+                .lastActivityAt(null)
+                .contentWarningType(null)
+                .isSticky(null)
+                .isFeatured(null)
+                .isOpen(null)
+                .canView(null)
+                .build();
+    }
 }

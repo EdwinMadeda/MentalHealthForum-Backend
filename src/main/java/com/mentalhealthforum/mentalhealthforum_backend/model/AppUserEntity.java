@@ -1,18 +1,18 @@
 package com.mentalhealthforum.mentalhealthforum_backend.model;
 
-//import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mentalhealthforum.mentalhealthforum_backend.contants.AppConstants;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.novu.NovuSubscriberData;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.novu.NovuSubscriberRequest;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.onboarding.OnboardingPolicy;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
+
 import com.mentalhealthforum.mentalhealthforum_backend.dto.notification.NotificationPreferences;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.AccountStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileVisibility;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.SupportRole;
 import com.mentalhealthforum.mentalhealthforum_backend.service.PrivilegedUser;
 import com.mentalhealthforum.mentalhealthforum_backend.service.OnboardingProfileData;
+import com.mentalhealthforum.mentalhealthforum_backend.service.UserDisplayComputable;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.JsonUtils;
 import com.mentalhealthforum.mentalhealthforum_backend.validation.ValidEmail;
 import com.mentalhealthforum.mentalhealthforum_backend.validation.bio.ValidBio;
@@ -30,7 +30,6 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
-import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.*;
@@ -52,7 +51,7 @@ import java.util.*;
 @Setter
 @Getter
 @Table("app_users")
-public class AppUserEntity implements PrivilegedUser, OnboardingProfileData {
+public class AppUserEntity implements PrivilegedUser, OnboardingProfileData, UserDisplayComputable {
 
     @Id
     @Column("id")
@@ -206,20 +205,41 @@ public class AppUserEntity implements PrivilegedUser, OnboardingProfileData {
     @Transient
     private String pendingEmail;
 
-    @Transient
-    public String getInitials(){
-
-        if (this.firstName != null && this.lastName != null &&
-                !this.firstName.isBlank() && !this.lastName.isBlank()) {
-            return (firstName.charAt(0) + "" + lastName.charAt(0)).toUpperCase();
-        }
-
-        if (this.username != null && !this.username.isBlank()) {
-            return String.valueOf(username.charAt(0)).toUpperCase();
-        }
-
-        return "??";
+    @Override
+    public String getFirstName() {
+        return this.firstName;
     }
+
+    @Override
+    public String getLastName() {
+        return this.lastName;
+    }
+
+    @Override
+    public String getUsername() {
+        return this.username;
+    }
+
+    @Override
+    public String getDisplayName() {
+        return this.displayName;
+    }
+
+    @Override
+    public String displayName() {
+        return this.displayName;
+    }
+
+    @Override
+    public String bio() {
+        return this.bio;
+    }
+
+    @Override
+    public String timezone() {
+        return this.timezone;
+    }
+
 
     @Transient
     public boolean isOnboarding() {
@@ -333,56 +353,7 @@ public class AppUserEntity implements PrivilegedUser, OnboardingProfileData {
         );
     }
 
-    @Override
-    public String displayName() {
-        return this.displayName;
-    }
-
-    @Override
-    public String bio() {
-        return this.bio;
-    }
-
-    @Override
-    public String timezone() {
-        return this.timezone;
-    }
-
-
     // ==================== HELPER METHODS ====================
-
-    public UserDetails toUserDetails(){
-        return UserDetails.builder()
-                .userId(this.getKeycloakId())
-                .displayName(this.getPublicIdentifier())
-                .avatarUrl(this.getAvatarUrl())
-                .initials(this.getInitials())
-                .lastActiveAt(this.getLastActiveAt())
-                .build();
-    }
-
-    // For unknown/default user
-    public static UserDetails defaultUser(){
-        return UserDetails.builder()
-                .userId(null)
-                .displayName(null)
-                .avatarUrl(null)
-                .initials(null)
-                .lastActiveAt(null)
-                .build();
-    }
-
-
-    // Returns a privacy-respecting display identifier.
-    public String getPublicIdentifier() {
-        // Prefer user-chosen display name
-        if(this.displayName != null && !this.displayName.isBlank()){
-            return this.displayName;
-        }
-
-        // Fallback to initials
-        return this.getInitials();
-    }
 
     public boolean isActive(){
         return AccountStatus.ACTIVE.equals(accountStatus);

@@ -1,7 +1,8 @@
 package com.mentalhealthforum.mentalhealthforum_backend.repository;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.model.PostEntity;
-import com.mentalhealthforum.mentalhealthforum_backend.model.ThreadEntity;
+
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.r2dbc.repository.R2dbcRepository;
 import org.springframework.data.repository.query.Param;
@@ -10,7 +11,6 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @Repository
@@ -212,12 +212,78 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
     Mono<Void> moveAllPostsToThread(@Param("sourceThreadId") UUID sourceThreadId,@Param("targetThreadId") UUID targetThreadId);
 
 
-
     /**
      * Batch fetch threads by IDs.
      * Used for building filter options in reports.
      */
     @Query("SELECT * FROM forum_posts WHERE id IN (:ids)")
     Flux<PostEntity> findPostsByIds(@Param("ids") List<UUID> ids);
+
+
+    @Query("""
+        SELECT p.id AS post_id,
+               p.content,
+               p.post_type,
+               p.is_deleted,
+               p.is_anonymous,
+               p.anonymous_identifier,
+               p.created_at,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+    
+               -- Author (of this post)
+               a.id AS author_id
+               a.first_name AS author_first_name
+               a.last_name AS author_last_name
+               a.username AS author_username
+               a.display_name AS author_display_name
+               a.avatar_url AS author_avatar_url
+               a.last_active_at AS author_last_active_at
+  
+        FROM forum_posts p
+        INNER JOIN forum_threads t ON p.thread_id = t.id
+        INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users a ON p.author_id = a.keycloak_id
+        WHERE p.id = :postId
+    """)
+    Mono<PostProjection> findPostProjectionById(
+            @Param("postId") UUID postId,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
+
+    @Query("""
+        SELECT p.id AS post_id,
+               p.content,
+               p.post_type,
+               p.is_deleted,
+               p.is_anonymous,
+               p.anonymous_identifier,
+               p.created_at,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+    
+               -- Author (of this post)
+               a.id AS author_id
+               a.first_name AS author_first_name
+               a.last_name AS author_last_name
+               a.username AS author_username
+               a.display_name AS author_display_name
+               a.avatar_url AS author_avatar_url
+               a.last_active_at AS author_last_active_at
+    
+        FROM forum_posts p
+        INNER JOIN forum_threads t ON p.thread_id = t.id
+        INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users a ON p.author_id = a.keycloak_id
+        WHERE p.id IN (:postIds)
+    """)
+    Flux<PostProjection> findPostProjectionsByIds(
+            @Param("postIds") List<UUID> postIds,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
 
 }

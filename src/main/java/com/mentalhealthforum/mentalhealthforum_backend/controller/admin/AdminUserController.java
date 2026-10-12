@@ -128,6 +128,7 @@ public class AdminUserController {
 
     @GetMapping("/pending-invites")
     public Mono<ResponseEntity<StandardSuccessResponse<PaginatedResponse<PendingAdminInviteResponse>>>> getPendingInvites(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) GroupPath[] groups,
@@ -137,7 +138,8 @@ public class AdminUserController {
             @RequestParam(defaultValue = "DATE_CREATED", name = "sort_by") PendingInviteSortField sortBy,
             @RequestParam(required = false, name = "sort_direction") String sortDirection
     ) {
-        return adminInvitationService.getPendingInvites(page, size, groups, invitedByUserId, search, onboardingStage, sortBy, sortDirection)
+        ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
+        return adminInvitationService.getPendingInvites(page, size, groups, invitedByUserId, search, onboardingStage, sortBy, sortDirection, viewerContext)
                 .map(paginated -> ResponseEntity.ok(
                         new StandardSuccessResponse<>("Pending invitations retrieved.", paginated)
                 ));
@@ -150,7 +152,6 @@ public class AdminUserController {
             @PathVariable UUID userId){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-
         return adminUserService.getPendingInviteDetails(String.valueOf(userId), viewerContext)
                 .map(pendingInviteDetails -> ResponseEntity.ok(
                         new StandardSuccessResponse<>("Pending invite details retrieved", pendingInviteDetails)
@@ -290,9 +291,12 @@ public class AdminUserController {
 
     @GetMapping("/{userId}/history")
     public Mono<ResponseEntity<StandardSuccessResponse<List<UserHistoryEntry>>>> getUserHistory(
-            @PathVariable UUID userId){
+            @PathVariable UUID userId,
+            @AuthenticationPrincipal Jwt jwt
+    ){
 
-        return userAuditService.getUserHistoryList(userId)
+        ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
+        return userAuditService.getUserHistoryList(userId, viewerContext)
                 .collectList()
                 .map(userAuditReasonDefinitionDto -> ResponseEntity.ok(
                     new StandardSuccessResponse<>("User history retrieved successfully", userAuditReasonDefinitionDto)
@@ -314,7 +318,6 @@ public class AdminUserController {
     ){
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-
         return userAuditService.getUserHistoryPaginated(page, size, userId, performedBy, actionTypes, search, sortBy, sortDirection, viewerContext)
                 .map(userHistoryEntry -> {
                     String message = "User history records retrieved successfully.";

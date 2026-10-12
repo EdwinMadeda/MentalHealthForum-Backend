@@ -20,8 +20,6 @@ public class FocusCategoryResponse {
     // Category core info
     private CategoryDetails category;
 
-    // Category metadata
-//    private CategoryDetails parentCategory;
     private Integer threadCount; // How many threads in this category
 
 }

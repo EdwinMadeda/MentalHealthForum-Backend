@@ -6,6 +6,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadat
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.UserHistoryFilterDto;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.*;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
@@ -30,6 +31,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Service for logging admin-initiated user changes to the audit log.
@@ -230,20 +232,20 @@ public class UserAuditServiceImpl implements UserAuditService {
 
     // Retrieves the most recent N audit history entries for a user.
     @Override
-    public Flux<UserHistoryEntry> getRecentUserHistory(UUID userId){
+    public Flux<UserHistoryEntry> getRecentUserHistory(UUID userId, ViewerContext viewerContext){
         return auditLogRepository.findRecentByUserId(userId, RECENT_HISTORY_LIMIT)
                 .collectList()
-                .flatMapMany(records -> enrichedHistoryWithBatchData(records)
+                .flatMapMany(auditLogs -> enrichedHistoryWithBatchData(auditLogs, viewerContext)
                         .flatMapMany(enriched -> Flux.fromIterable(enriched.entries))
                 );
     }
 
     // Retrieves the full audit history for a user, ordered newest first.
     @Override
-    public Flux<UserHistoryEntry> getUserHistoryList(UUID userId){
+    public Flux<UserHistoryEntry> getUserHistoryList(UUID userId, ViewerContext viewerContext){
         return auditLogRepository.findByUserIdOrderByCreatedAtDesc(userId)
                 .collectList()
-                .flatMapMany(records -> enrichedHistoryWithBatchData(records)
+                .flatMapMany(auditLogs -> enrichedHistoryWithBatchData(auditLogs, viewerContext)
                         .flatMapMany(enriched -> Flux.fromIterable(enriched.entries)));
     }
 
@@ -288,17 +290,17 @@ public class UserAuditServiceImpl implements UserAuditService {
                         effectiveSearch
                 ))
                 .flatMap(tuple -> {
-                    List<UserAuditLogEntity> records = tuple.getT1();
+                    List<UserAuditLogEntity> auditLogs = tuple.getT1();
                     long totalCount = tuple.getT2();
 
-                    if(records.isEmpty()){
+                    if(auditLogs.isEmpty()){
                         FilterMetadata<Object> filters = FilterMetadata.builder()
                                 .sortOptions(getUserHistorySortOptions())
                                 .build();
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichedHistoryWithBatchData(records)
+                    return enrichedHistoryWithBatchData(auditLogs, viewerContext)
                             .map(enriched -> {
 
                                 FilterMetadata<UserHistoryFilterDto> filters = buildUserHistoryFilters(enriched);
@@ -338,18 +340,18 @@ public class UserAuditServiceImpl implements UserAuditService {
                 .collectList()
                 .zipWith(auditLogRepository.countUserHistoryWithFilters(userId, null, null, null))
                 .flatMap(tuple -> {
-                    List<UserAuditLogEntity> records = tuple.getT1();
+                    List<UserAuditLogEntity> auditLogs = tuple.getT1();
                     long totalCount = tuple.getT2();
 
                     FilterMetadata<Object> filters = FilterMetadata.builder()
                             .sortOptions(getUserHistorySortOptions())
                             .build();
 
-                    if(records.isEmpty()){
+                    if(auditLogs.isEmpty()){
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichedHistoryWithBatchData(records)
+                    return enrichedHistoryWithBatchData(auditLogs, viewerContext)
                             .map(enriched -> {
 
                                 // Anonymize for user view
@@ -399,70 +401,79 @@ public class UserAuditServiceImpl implements UserAuditService {
      * Enriches a list of audit log records with performer and reason details using batch fetching.
      * Uses batch fetching to avoid N+1 queries.
      */
-    private Mono<EnrichedHistoryData> enrichedHistoryWithBatchData(List<UserAuditLogEntity> records){
-        if(records.isEmpty()){
+    private Mono<EnrichedHistoryData> enrichedHistoryWithBatchData(
+            List<UserAuditLogEntity> auditLogs,
+            ViewerContext viewerContext
+    ){
+
+        if(auditLogs.isEmpty()){
             return Mono.just(new EnrichedHistoryData(
                     List.of(),
                     List.of(),
-                    Map.of(),
                     Map.of(),
                     Map.of()
             ));
         }
 
-        // Collect unique performedBy IDs
-        List<UUID> performedByIds = records.stream()
-                .map(UserAuditLogEntity::getPerformedBy)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
-        // Collect unique targetUser IDs
-        List<UUID> targetUserIds = records.stream()
-                .map(UserAuditLogEntity::getUserId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
 
         // Collect unique reason definition IDs
-        List<UUID> reasonIds = records.stream()
+        List<UUID> reasonIds = auditLogs.stream()
                 .map(UserAuditLogEntity::getReasonDefinitionId)
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
 
-        // Batch fetch performedBys
-        Mono<Map<UUID, UserDetails>> performedBysMono = performedByIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository.findAppUsersByKeycloakIds(performedByIds)
-                  .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
-                  .defaultIfEmpty(new HashMap<>());
+        List<UUID> allUserIds = auditLogs.stream()
+                .flatMap(auditLog -> Stream.of(auditLog.getPerformedBy(), auditLog.getUserId()))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
 
-        // Batch fetch targetUsers
-        Mono<Map<UUID, UserDetails>> targetUsersMono = targetUserIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository.findAppUsersByKeycloakIds(targetUserIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        // Batch fetch all users
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                .collectMap(UserProjection::keycloak_id)
                 .defaultIfEmpty(new HashMap<>());
 
         // Batch fetch reasons
-        Mono<Map<UUID, UserAuditReasonDefinitionEntity>> reasonsMono = reasonIds.isEmpty()
+        Mono<Map<UUID, UserAuditReasonDefinitionDto>> reasonsMap = reasonIds.isEmpty()
                 ? Mono.just(Map.of())
                 : auditReasonDefinitionRepository.findAuditReasonDefinitionByIds(reasonIds)
-                  .collectMap(UserAuditReasonDefinitionEntity::getId)
-                  .defaultIfEmpty(new HashMap<>());
+                  .map(this::toUserAuditReasonDefinitionDto)
+                .collectMap(UserAuditReasonDefinitionDto::id)
+                .defaultIfEmpty(new HashMap<>());
 
-        return Mono.zip(performedBysMono, targetUsersMono, reasonsMono)
+        return Mono.zip(usersMap, reasonsMap)
                 .map(tuple -> {
-                    Map<UUID, UserDetails> performedBys = tuple.getT1();
-                    Map<UUID, UserDetails> targetUsers = tuple.getT2();
-                    Map<UUID, UserAuditReasonDefinitionEntity> reasons = tuple.getT3();
+                    Map<UUID, UserProjection> users = tuple.getT1();
+                    Map<UUID, UserAuditReasonDefinitionDto> reasonDefinitions = tuple.getT2();
 
-                    List<UserHistoryEntry> entries = records.stream()
-                            .map(record -> mapToHistoryEntryWithData(record, performedBys, targetUsers, reasons))
+                    List<UserHistoryEntry> entries = auditLogs.stream()
+                            .map(auditLog -> {
+
+
+                                UserProjection performedBy = users.getOrDefault(auditLog.getPerformedBy(), null);
+
+                                UserProjection targetUser = users.getOrDefault(auditLog.getUserId(), null);
+
+
+
+                                UserDetails performedByDetails = performedBy != null ? performedBy.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                                UserDetails targetUserDetails = targetUser != null ? targetUser.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                                UserAuditReasonDefinitionDto suggestedReason = auditLog.getReasonDefinitionId() != null
+                                        ? reasonDefinitions.get(auditLog.getReasonDefinitionId())
+                                        : null;
+
+                                return mapToHistoryEntryWithData(auditLog, performedByDetails, targetUserDetails, suggestedReason);
+                            })
                             .toList();
 
-                    return new EnrichedHistoryData(entries, records, performedBys, targetUsers, reasons);
+                    return new EnrichedHistoryData(entries, auditLogs, users, reasonDefinitions);
                 });
 
     }
@@ -474,9 +485,8 @@ public class UserAuditServiceImpl implements UserAuditService {
     private record EnrichedHistoryData(
        List<UserHistoryEntry> entries,
        List<UserAuditLogEntity> records,
-       Map<UUID, UserDetails> performedBys,
-       Map<UUID, UserDetails> targetUsers,
-       Map<UUID, UserAuditReasonDefinitionEntity> reasons
+       Map<UUID, UserProjection> users,
+       Map<UUID, UserAuditReasonDefinitionDto> reasons
     ){}
 
 
@@ -486,33 +496,17 @@ public class UserAuditServiceImpl implements UserAuditService {
      */
     private UserHistoryEntry mapToHistoryEntryWithData(
             UserAuditLogEntity record,
-            Map<UUID, UserDetails> performedBys,
-            Map<UUID, UserDetails> targetUsers,
-            Map<UUID, UserAuditReasonDefinitionEntity> reasons) {
-
-        // Get performer (or default)
-        UserDetails performedBy = record.getPerformedBy() != null
-                ? performedBys.getOrDefault(record.getPerformedBy(), AppUserEntity.defaultUser())
-                : AppUserEntity.defaultUser();
-
-        // Get target user (or default)
-        UserDetails targetUser = record.getUserId() != null
-                ? targetUsers.getOrDefault(record.getUserId(), AppUserEntity.defaultUser())
-                : AppUserEntity.defaultUser();
-
-        // Get reason definition (or null)
-        UserAuditReasonDefinitionEntity reasonDefinition = record.getReasonDefinitionId() != null
-                ? reasons.get(record.getReasonDefinitionId())
-                : null;
-
-        UserAuditReasonDefinitionDto suggestedReason = toUserAuditReasonDefinitionDto(reasonDefinition);
+            UserDetails performedByDetails,
+            UserDetails targetUserDetails,
+            UserAuditReasonDefinitionDto suggestedReason
+    ) {
 
         return new UserHistoryEntry(
                 record.getActionType(),
                 record.getOldValue(),
                 record.getNewValue(),
-                performedBy,
-                targetUser,
+                performedByDetails,
+                targetUserDetails,
                 suggestedReason,
                 record.getCustomReason(),
                 record.getCreatedAt()
@@ -545,10 +539,10 @@ public class UserAuditServiceImpl implements UserAuditService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> targetUserOptions = data.targetUsers().entrySet().stream()
+        List<FilterOption> targetUserOptions = data.users().entrySet().stream()
                 .map(entry -> {
                     UUID targetUserId = entry.getKey();
-                    UserDetails targetUserDetails = entry.getValue();
+                    UserDetails targetUserDetails = entry.getValue().toUserDetails();
                     long count = targetUserCounts.getOrDefault(targetUserId, 0L);
 
                     return  FilterOption.ofUser(
@@ -559,6 +553,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -570,10 +565,10 @@ public class UserAuditServiceImpl implements UserAuditService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> performedByOptions = data.performedBys().entrySet().stream()
+        List<FilterOption> performedByOptions = data.users().entrySet().stream()
                 .map(entry -> {
                     UUID performedById = entry.getKey();
-                    UserDetails performedByDetails = entry.getValue();
+                    UserDetails performedByDetails = entry.getValue().toUserDetails();
                     long count = performerCounts.getOrDefault(performedById, 0L);
 
                     return FilterOption.ofUser(
@@ -584,6 +579,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -656,9 +652,6 @@ public class UserAuditServiceImpl implements UserAuditService {
     }
 
     private UserAuditReasonDefinitionDto toUserAuditReasonDefinitionDto(UserAuditReasonDefinitionEntity entity){
-        if(entity == null || entity.getId() == null){
-            return null;
-        }
 
         return new UserAuditReasonDefinitionDto(
                  entity.getId(),

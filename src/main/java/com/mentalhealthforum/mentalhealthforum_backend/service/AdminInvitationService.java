@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.KeycloakUserDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.PendingAdminInviteResponse;
@@ -15,9 +16,9 @@ import java.util.UUID;
 public interface AdminInvitationService {
     Mono<AdminInvitationEntity> createInvitation(KeycloakUserDto keycloakUserDto, String invitedById);
 
-    Mono<PendingAdminInviteResponse> updateInvitation(KeycloakUserDto keycloakUserDto);
+    Mono<PendingAdminInviteResponse> updateInvitation(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext);
 
-    Mono<PendingAdminInviteResponse> syncPendingInviteFromKeycloak(String userId);
+    Mono<AdminInvitationEntity> syncPendingInviteFromKeycloak(String userId);
 
     Mono<Void> processVerificationSuccess(String userId);
 
@@ -26,7 +27,7 @@ public interface AdminInvitationService {
     Mono<Void> updateOnboardingStage(String userId, OnboardingStage onboardingStage);
 
 
-    Mono<PendingAdminInviteResponse> getPendingInvite(String userId);
+    Mono<PendingAdminInviteResponse> getPendingInvite(String userId, ViewerContext viewerContext);
 
     Mono<PaginatedResponse<PendingAdminInviteResponse>> getPendingInvites(
             int page,
@@ -36,7 +37,8 @@ public interface AdminInvitationService {
             String search,
             OnboardingStage onboardingStage,
             PendingInviteSortField sortBy,
-            String sortDirection
+            String sortDirection,
+            ViewerContext viewerContext
     );
 
     Mono<Void> completeInvitation(UUID keycloakId);

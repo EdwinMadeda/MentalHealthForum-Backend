@@ -391,7 +391,7 @@ public class CategoryServiceImpl implements CategoryService {
                         categoryRepository.findChildCategoriesWithVisibility(root.getId(),viewerId, isAdmin ,isModeratorOrAdmin ,isVerified)
                                 .flatMap(category -> enrichSingleCategoryWithData(category, viewerContext))
                                 .collectList(),
-                        categoryTagService.getEnrichedTagsForCategory(root.getId())
+                        categoryTagService.getEnrichedTagsForCategory(root.getId(), viewerContext)
                                 .collectList()
                 ))
                 .map(tuple -> new CategoryHierarchyDto(
@@ -421,13 +421,6 @@ public class CategoryServiceImpl implements CategoryService {
 
         return categoryRepository.findChildCategoriesWithVisibility(parentId, viewerId, isAdmin , isModeratorOrAdmin , isVerified )
                 .flatMap(category -> enrichSingleCategoryWithData(category, viewerContext));
-    }
-
-    @Override
-    public Mono<CategoryDetails> getCategoryDetails(UUID categoryId) {
-        return categoryRepository.findById(categoryId)
-                .map(CategoryEntity::toCategoryDetails)
-                .defaultIfEmpty(CategoryEntity.defaultCategory());
     }
 
     // ==================== PRIVATE HELPERS ====================
@@ -588,25 +581,35 @@ public class CategoryServiceImpl implements CategoryService {
      * This is simpler and more readable than the batch approach for single items.
      */
     private Mono<CategoryResponse> enrichSingleCategoryWithData(CategoryEntity category, ViewerContext viewerContext){
+
         UUID viewerId = UUID.fromString(viewerContext.getUserId());
         boolean isAdmin = viewerContext.isAdmin();
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
         boolean isVerified = viewerContext.isVerified();
 
         return Mono.zip(
-                getCategoryDetails(category.getParentCategoryId()),
+
+                categoryRepository.findCategoryProjectionById(
+                        category.getParentCategoryId(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                ).defaultIfEmpty(CategoryProjection.EMPTY),
+
                 focusCategoryService.isCategoryFocused(category.getId(), viewerContext),
+
                 categoryTagRepository.findByCategoryId(category.getId()).collectList(),
+
                 threadRepository.countActiveThreadsByCategory(category.getId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+
         ).map(tuple -> {
-            CategoryDetails parentCategory = tuple.getT1();
+            CategoryProjection parentCategory = tuple.getT1();
             Boolean isFocused = tuple.getT2();
             List<CategoryTagDetails> tags = tuple.getT3().stream()
                     .map(CategoryTagEntity::toCategoryTagDetails)
                     .toList();
             Long threadCount = tuple.getT4();
 
-            return mapCategoryResponse(category, parentCategory, tags, isFocused, threadCount);
+            CategoryDetails parentCategoryDetails = parentCategory.id() != null ? parentCategory.toCategoryDetails() : CategoryDetails.defaultCategory();
+
+            return mapCategoryResponse(category, parentCategoryDetails, tags, isFocused, threadCount);
         });
     }
 
@@ -655,9 +658,11 @@ public class CategoryServiceImpl implements CategoryService {
                 .toList();
 
         // Batch fetch parent categories
-        Mono<Map<UUID, CategoryDetails>> parentCategoriesMap = categoryRepository
-                .findCategoriesByIds(parentCategoryIds)
-                .collectMap(CategoryEntity::getId, CategoryEntity::toCategoryDetails)
+        Mono<Map<UUID, CategoryProjection>> parentCategoriesMap = categoryRepository
+                .findCategoryProjectionsByIds(
+                        parentCategoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                )
+                .collectMap(CategoryProjection::id)
                 .defaultIfEmpty(new HashMap<>());
 
         // Batch fetch category tags for all categories
@@ -680,7 +685,7 @@ public class CategoryServiceImpl implements CategoryService {
 
         return Mono.zip(parentCategoriesMap, flatTagsListMono, focusedSet, threadCountsMap)
                 .map(tuple -> {
-                    Map<UUID,  CategoryDetails> parentCategories = tuple.getT1();
+                    Map<UUID,  CategoryProjection> parentCategories = tuple.getT1();
                     List<CategoryTagWithCategoryId> flatTagsList = tuple.getT2();
                     Set<UUID> focusIds = tuple.getT3();
                     Map<UUID, Long> threadCounts = tuple.getT4();
@@ -695,17 +700,20 @@ public class CategoryServiceImpl implements CategoryService {
 
                     List<CategoryResponse> responses = categories.stream()
                         .map(category -> {
-                            CategoryDetails parentCategory = parentCategories.getOrDefault(
-                                    category.getParentCategoryId(),
-                                    CategoryEntity.defaultCategory()
-                            );
+                            CategoryProjection parentCategory = parentCategories.getOrDefault(category.getParentCategoryId(), null);
+
+
+                            CategoryDetails parentCategoryDetails = parentCategory != null ? parentCategory.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
 
                             List<CategoryTagDetails> tags = tagsByCategory.getOrDefault(
                                     category.getId(), List.of()
                             );
+
                             boolean isFocused = focusIds.contains(category.getId());
+
                             Long threadCount = threadCounts.getOrDefault(category.getId(), 0L);
-                            return mapCategoryResponse(category, parentCategory,  tags, isFocused, threadCount);
+
+                            return mapCategoryResponse(category, parentCategoryDetails,  tags, isFocused, threadCount);
                         })
                         .toList();
 

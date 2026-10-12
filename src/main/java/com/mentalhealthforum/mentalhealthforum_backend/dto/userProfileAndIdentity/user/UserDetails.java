@@ -14,4 +14,18 @@ public class UserDetails {
     private String avatarUrl;
     private String initials;
     private Instant lastActiveAt; // TODO: Implement activity tracking (sprint backlog)
+
+    private Boolean isVisible;
+
+    // For unknown/default user
+    public static UserDetails defaultUser(){
+        return UserDetails.builder()
+                .userId(null)
+                .displayName(null)
+                .avatarUrl(null)
+                .initials(null)
+                .lastActiveAt(null)
+                .isVisible(null)
+                .build();
+    }
 }

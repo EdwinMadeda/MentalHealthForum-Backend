@@ -14,4 +14,15 @@ public enum Severity {
     Severity( String displayName) {
         this.displayName = displayName;
     }
+
+    public static Severity fromString(String value){
+        if(value == null){
+            return null;
+        }
+        try {
+            return Severity.valueOf(value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 }

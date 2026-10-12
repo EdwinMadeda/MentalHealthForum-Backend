@@ -1,21 +1,21 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.PendingInviteFilterDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.KeycloakUserDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.PendingAdminInviteResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.OnboardingStage;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ReportStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.PendingInviteSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.UserDoesNotExistException;
 import com.mentalhealthforum.mentalhealthforum_backend.model.AdminInvitationEntity;
-import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AdminInvitationRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AppUserRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.VerificationTokenRepository;
@@ -76,7 +76,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
     }
 
     @Override
-    public Mono<PendingAdminInviteResponse> updateInvitation(KeycloakUserDto keycloakUserDto){
+    public Mono<PendingAdminInviteResponse> updateInvitation(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext){
         List<String> groups = adminManager.getUserGroups(keycloakUserDto.userId());
         return adminInvitationRepository.findByKeycloakId(UUID.fromString(keycloakUserDto.userId()))
                 .flatMap(existing -> {
@@ -91,14 +91,14 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                     existing.setGroups(new HashSet<>(groups));
 
                     return adminInvitationRepository.save(existing)
-                            .flatMap(this::enrichSingleInviteWithData);
+                            .flatMap(invitation -> enrichSingleInviteWithData(invitation, viewerContext));
                 })
                 // If they aren't in the lobby, we just return empty so the chain continues
                 .switchIfEmpty(Mono.empty());
     }
 
     @Override
-    public Mono<PendingAdminInviteResponse> syncPendingInviteFromKeycloak(String userId){
+    public Mono<AdminInvitationEntity> syncPendingInviteFromKeycloak(String userId){
         return adminInvitationRepository.findByKeycloakId(UUID.fromString(userId))
                 .switchIfEmpty(Mono.error(new UserDoesNotExistException(
                         "User not found in pending invitations."
@@ -175,8 +175,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                                     return Mono.just(invitation);
 
                                 })
-                )
-                .flatMap(this::enrichSingleInviteWithData);
+                );
     }
 
     @Override
@@ -206,8 +205,9 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
     }
 
     @Override
-    public Mono<PendingAdminInviteResponse> getPendingInvite(String userId){
-        return syncPendingInviteFromKeycloak(userId);
+    public Mono<PendingAdminInviteResponse> getPendingInvite(String userId, ViewerContext viewerContext){
+        return syncPendingInviteFromKeycloak(userId)
+                .flatMap(invitation -> enrichSingleInviteWithData(invitation, viewerContext));
     }
 
     @Override
@@ -219,7 +219,9 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
             String search,
             OnboardingStage onboardingStage,
             PendingInviteSortField sortBy,
-            String sortDirection) {
+            String sortDirection,
+            ViewerContext viewerContext
+    ) {
 
         if (page < 0 || size <= 0) {
             log.error("Invalid pagination parameters: page={}, size={}", page, size);
@@ -263,7 +265,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichPendingInvitesWithBatchData(records)
+                    return enrichPendingInvitesWithBatchData(records, viewerContext)
                             .map(enriched -> {
 
                                 FilterMetadata<PendingInviteFilterDto> filters = buildPendingInviteFilters(enriched);
@@ -307,19 +309,27 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 });
     }
 
-    private Mono<PendingAdminInviteResponse> enrichSingleInviteWithData(AdminInvitationEntity entity){
-        if (entity == null) {
-            return Mono.empty();
-        }
+    private Mono<PendingAdminInviteResponse> enrichSingleInviteWithData(AdminInvitationEntity entity, ViewerContext viewerContext){
 
-        return appUserRepository.findAppUserByKeycloakId(entity.getInvitedBy().toString())
-                .map(AppUserEntity::toUserDetails)
-                .map(invitedBy -> mapResponseWithData(entity, invitedBy));
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+
+        return appUserRepository.findUserProjectionByKeycloakId(
+                entity.getInvitedBy(), viewerId, isAdmin, isModeratorOrAdmin
+        ).defaultIfEmpty(UserProjection.EMPTY)
+                .map(invitedBy -> {
+
+                    UserDetails invitedByDetails = invitedBy.keycloak_id() != null ? invitedBy.toUserDetails() : UserDetails.defaultUser();
+
+                    return mapResponseWithData(entity, invitedByDetails);
+                });
 
     }
 
     private Mono<EnrichedPendingInviteData> enrichPendingInvitesWithBatchData(
-            List<AdminInvitationEntity> records
+            List<AdminInvitationEntity> records,
+            ViewerContext viewerContext
     ) {
         if (records.isEmpty()) {
             return Mono.just(new EnrichedPendingInviteData(
@@ -329,6 +339,10 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
             ));
         }
 
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+
         // Extract unique inviter IDs
         List<UUID> inviterIds = records.stream()
                 .map(AdminInvitationEntity::getInvitedBy)
@@ -337,21 +351,22 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .toList();
 
         // Batch fetch inviters
-        Mono<Map<UUID, UserDetails>> invitersMono = inviterIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository.findAppUsersByKeycloakIds(inviterIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        Mono<Map<UUID, UserProjection>> invitersMono = appUserRepository
+                .findUserProjectionsByKeycloakIds(
+                        inviterIds, viewerId, isAdmin, isModeratorOrAdmin
+                )
+                .collectMap(UserProjection::keycloak_id)
                 .defaultIfEmpty(new HashMap<>());
 
         return invitersMono.map(inviters -> {
 
             List<PendingAdminInviteResponse> invites = records.stream()
                     .map(record -> {
-                        UserDetails invitedBy = record.getInvitedBy() != null
-                                ? inviters.getOrDefault(record.getInvitedBy(), AppUserEntity.defaultUser())
-                                : AppUserEntity.defaultUser();
+                        UserProjection invitedBy = inviters.getOrDefault(record.getInvitedBy(), null);
 
-                        return mapResponseWithData(record, invitedBy);
+                        UserDetails invitedByDetails = invitedBy != null ? invitedBy.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                        return mapResponseWithData(record, invitedByDetails);
                     })
                     .toList();
 
@@ -392,7 +407,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
     private record EnrichedPendingInviteData(
             List<PendingAdminInviteResponse> invites,
             List<AdminInvitationEntity> records,
-            Map<UUID, UserDetails> inviters
+            Map<UUID, UserProjection> inviters
     ) {}
 
     private FilterMetadata<PendingInviteFilterDto> buildPendingInviteFilters(
@@ -425,7 +440,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
         List<FilterOption> inviterOptions = data.inviters().entrySet().stream()
                 .map(entry -> {
                     UUID inviterId = entry.getKey();
-                    UserDetails inviter = entry.getValue();
+                    UserDetails inviter = entry.getValue().toUserDetails();
                     long count = inviterCounts.getOrDefault(inviterId, 0L);
                     return FilterOption.ofUser(
                             inviterId,

@@ -3,9 +3,13 @@ package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety.*;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryVisibilityRecord;
+
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.ProfileVisibilityRecord;
+
+import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
@@ -16,7 +20,8 @@ import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiExcept
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
 import com.mentalhealthforum.mentalhealthforum_backend.model.*;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.*;
-import com.mentalhealthforum.mentalhealthforum_backend.service.ReportService;
+import com.mentalhealthforum.mentalhealthforum_backend.service.ContentReportService;
+import com.mentalhealthforum.mentalhealthforum_backend.service.ReportResponseMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -30,16 +35,18 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 
 @Service
-public class ReportServiceImpl implements ReportService {
+public class ContentContentReportServiceImpl implements ContentReportService {
 
-    public static final Logger log = LoggerFactory.getLogger(ReportServiceImpl.class);
+    public static final Logger log = LoggerFactory.getLogger(ContentContentReportServiceImpl.class);
 
     private final TransactionalOperator transactionalOperator;
     private final ContentReportRepository contentReportRepository;
     private final ReportTemplateRepository reportTemplateRepository;
+    private final ReportResponseMapper reportResponseMapper;
     private final ModerationActionTemplateRepository moderationActionTemplateRepository;
     private final DismissalReasonTemplateRepository dismissalReasonTemplateRepository;
     private final UserReportHistoryRepository userReportHistoryRepository;
@@ -48,10 +55,11 @@ public class ReportServiceImpl implements ReportService {
     private final AppUserRepository appUserRepository;
     private final CategoryRepository categoryRepository;
 
-    public ReportServiceImpl(
+    public ContentContentReportServiceImpl(
             TransactionalOperator transactionalOperator,
             ContentReportRepository contentReportRepository,
             ReportTemplateRepository reportTemplateRepository,
+            ReportResponseMapper reportResponseMapper,
             ModerationActionTemplateRepository moderationActionTemplateRepository,
             DismissalReasonTemplateRepository dismissalReasonTemplateRepository,
             UserReportHistoryRepository userReportHistoryRepository,
@@ -62,6 +70,7 @@ public class ReportServiceImpl implements ReportService {
         this.transactionalOperator = transactionalOperator;
         this.contentReportRepository = contentReportRepository;
         this.reportTemplateRepository = reportTemplateRepository;
+        this.reportResponseMapper = reportResponseMapper;
         this.moderationActionTemplateRepository = moderationActionTemplateRepository;
         this.dismissalReasonTemplateRepository = dismissalReasonTemplateRepository;
         this.userReportHistoryRepository = userReportHistoryRepository;
@@ -849,89 +858,63 @@ public class ReportServiceImpl implements ReportService {
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
         boolean isVerified = viewerContext.isVerified();
 
-        // Fetch reporter (if not anonymous)
-        Mono<UserDetails> reporterMono = report.getReporterId() != null
-                ? appUserRepository.findAppUserByKeycloakId(report.getReporterId().toString())
-                  .map(AppUserEntity::toUserDetails)
-                  .defaultIfEmpty(AppUserEntity.defaultUser())
-                : Mono.just(AppUserEntity.defaultUser());
-
-
-        // Fetch reported user (if exists)
-        Mono<UserDetails> reportedUserMono = report.getReportedUserId() != null
-                ? appUserRepository.findAppUserByKeycloakId(report.getReportedUserId().toString())
-                .map(AppUserEntity::toUserDetails)
-                  .defaultIfEmpty(AppUserEntity.defaultUser())
-                : Mono.just(AppUserEntity.defaultUser());
-
-
         // Fetch thread (if exists)
-        Mono<ThreadDetails> threadMono = report.getThreadId() != null
-                ? threadRepository.findById(report.getThreadId())
-                  .map(ThreadEntity::toThreadDetails)
+        Mono<ThreadProjection> threadMono = report.getThreadId() != null
+                ? threadRepository.findThreadProjectionById(report.getThreadId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
                   .cache()
-                : Mono.just(ThreadEntity.defaultThread());
-
-        // Fetch assigned moderator (if exists)
-        Mono<UserDetails> assignedModeratorMono = report.getAssignedModeratorId() != null
-                ? appUserRepository.findAppUserByKeycloakId(report.getAssignedModeratorId().toString())
-                .map(AppUserEntity::toUserDetails)
-                .defaultIfEmpty(AppUserEntity.defaultUser())
-                : Mono.just(AppUserEntity.defaultUser());
-
-
-        // Fetch reviewed by (if exists)
-        Mono<UserDetails> reviewedByMono = report.getReviewedBy() != null
-                ? appUserRepository.findAppUserByKeycloakId(report.getReviewedBy().toString())
-                .map(AppUserEntity::toUserDetails)
-                .defaultIfEmpty(AppUserEntity.defaultUser())
-                : Mono.just(AppUserEntity.defaultUser());
-
-
-//        Mono<Boolean> categoryVisibleMono =  threadMono.flatMap(thread ->
-//                categoryRepository.isCategoryVisible(thread.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified));
+                : Mono.just(ThreadProjection.EMPTY);
 
         // Get all userId maps
-//        Set<UUID> allUserIds = new HashSet<>();
-//        if(report.getReporterId() != null) allUserIds.add(report.getReporterId());
-//        if(report.getReportedUserId() != null) allUserIds.add(report.getReportedUserId());
-//        if(report.getAssignedModeratorId() != null) allUserIds.add(report.getAssignedModeratorId());
-//        if(report.getReviewedBy() != null) allUserIds.add(report.getReviewedBy());
-//
-//        Mono<Map<UUID, Boolean>> profileVisibilityMap = allUserIds.isEmpty()
-//                ? Mono.just(Map.of())
-//                : appUserRepository.checkProfileVisibilityBatch(new ArrayList<>(allUserIds), viewerId, isAdmin, isModeratorOrAdmin)
-//                .collectMap(ProfileVisibilityRecord::userId, ProfileVisibilityRecord::visible);
+        List<UUID> allUserIds = Stream.of(report.getReporterId(), report.getReportedUserId(), report.getAssignedModeratorId(), report.getReviewedBy())
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        // Batch fetch all users
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(
+                        allUserIds, viewerId, isAdmin, isModeratorOrAdmin
+                )
+                .collectMap(UserProjection::keycloak_id)
+                .defaultIfEmpty(new HashMap<>());
 
         return Mono.zip(
-                reporterMono,
-                reportedUserMono,
                 threadMono,
-                assignedModeratorMono,
-                reviewedByMono
-//                categoryVisibleMono,
-//                profileVisibilityMap
+                usersMap
         ).map(tuple -> {
 
-//            Boolean canViewCategory = tuple.getT6();
-//            Map<UUID, Boolean> profileVisible = tuple.getT7();
-//
-//            CanViewProfile canViewProfile = new CanViewProfile(
-//                    profileVisible.getOrDefault(report.getReporterId(), false),
-//                    profileVisible.getOrDefault(report.getReportedUserId(), false),
-//                    profileVisible.getOrDefault(report.getAssignedModeratorId(), false),
-//                    profileVisible.getOrDefault(report.getReviewedBy(), false)
-//            );
+            ThreadProjection thread = tuple.getT1();
+            Map<UUID, UserProjection> users = tuple.getT2();
+
+
+            UserProjection reporter = users.getOrDefault(report.getReporterId(), null);
+
+            UserProjection reportedUser = users.getOrDefault(report.getReportedUserId(), null);
+
+            UserProjection assignedModerator = users.getOrDefault(report.getAssignedModeratorId(), null);
+
+            UserProjection reviewer = users.getOrDefault(report.getReviewedBy(), null);
+
+
+
+            UserDetails reporterDetails = reporter != null ? reporter.toUserDetails() : UserDetails.defaultUser();
+
+            UserDetails reportedUserDetails = reportedUser != null ?  reportedUser.toUserDetails() : UserDetails.defaultUser();
+
+            ThreadDetails threadDetails = thread.toThreadDetails();
+
+            UserDetails assignedModeratorDetails = assignedModerator != null ? assignedModerator.toUserDetails() : UserDetails.defaultUser();
+
+            UserDetails reviewerDetails = reviewer != null ? reviewer.toUserDetails() : UserDetails.defaultUser();
 
             return mapToTypedResponseWithData(
                     report,
-                    tuple.getT1(), // reporter
-                    tuple.getT2(), // reportedUser
-                    tuple.getT3(), // thread
-                    tuple.getT4(), // assignedModerator
-                    tuple.getT5()  // reviewedBy
-//                    canViewCategory,
-//                    canViewProfile
+                    reporterDetails,
+                    reportedUserDetails,
+                    threadDetails,
+                    assignedModeratorDetails,
+                    reviewerDetails,
+                    thread.can_view()
             );
         });
     }
@@ -946,9 +929,6 @@ public class ReportServiceImpl implements ReportService {
                    List.of(),
                    List.of(),
                    Map.of(),
-                   Map.of(),
-                   Map.of(),
-                   Map.of(),
                    Map.of()
             ));
         }
@@ -959,173 +939,73 @@ public class ReportServiceImpl implements ReportService {
         boolean isVerified = viewerContext.isVerified();
 
         // Extract IDs
-        List<UUID> reporterIds = reports.stream()
-                .map(ContentReportEntity::getReporterId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
-        List<UUID> reportedUserIds = reports.stream()
-                .map(ContentReportEntity::getReportedUserId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
         List<UUID> threadIds = reports.stream()
                 .map(ContentReportEntity::getThreadId)
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
 
-        List<UUID> assignedModeratorIds = reports.stream()
-                .map(ContentReportEntity::getAssignedModeratorId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
-        List<UUID> reviewerIds = reports.stream()
-                .map(ContentReportEntity::getReviewedBy)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
-        // Batch fetch reporters
-        Mono<Map<UUID, UserDetails>> reportersMap = reporterIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository
-                .findAppUsersByKeycloakIds(reporterIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails);
-
-        // Batch fetch reported users
-        Mono<Map<UUID, UserDetails>> reportedUserMap = reportedUserIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository
-                .findAppUsersByKeycloakIds(reportedUserIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails);
-
         // Batch fetch threads
-        Mono<Map<UUID, ThreadDetails>> threadsDetailMap = threadIds.isEmpty()
+        Mono<Map<UUID, ThreadProjection>> threadsDetailMap = threadIds.isEmpty()
                 ? Mono.just(Map.of())
                 : threadRepository
-                .findThreadsByIds(threadIds)
-                .collectMap(ThreadEntity::getId, ThreadEntity::toThreadDetails);
+                .findThreadProjectionsByIds(threadIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                .collectMap(ThreadProjection::thread_id);
 
-        // Batch fetch assigned moderators
-        Mono<Map<UUID, UserDetails>> assignedModeratorsMap = assignedModeratorIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository
-                .findAppUsersByKeycloakIds(assignedModeratorIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails);
+        List<UUID> allUserIds = reports.stream()
+                .flatMap(report -> Stream.of(report.getReporterId(), report.getReportedUserId(), report.getAssignedModeratorId(), report.getReviewedBy()))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
 
-        // Batch fetch reviewers
-        Mono<Map<UUID, UserDetails>> reviewersMap = reviewerIds.isEmpty()
-                ? Mono.just(Map.of())
-                : appUserRepository
-                .findAppUsersByKeycloakIds(reviewerIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails);
-
-
-//        // Batch fetch associated categories
-//        Mono<Map<UUID, UUID>> threadCategoryMapMono = threadIds.isEmpty()
-//                ? Mono.just(Map.of())
-//                : threadRepository
-//                .findThreadsByIds(threadIds)
-//                .collectMap(ThreadEntity::getId, ThreadEntity::getCategoryId);
-//
-//        Mono<Map<UUID, Boolean>> categoryVisibilityMap =  threadCategoryMapMono.flatMap(threadCategoryMap -> {
-//
-//            List<UUID> categoryIds = threadCategoryMap.values().stream()
-//                    .filter(Objects::nonNull)
-//                    .distinct()
-//                    .toList();
-//
-//            log.info("Admin? {}", viewerContext.isAdmin());
-//            log.info("Category IDs to check: {}", categoryIds);
-//
-//            // Batch fetch category visibility
-//            return categoryIds.isEmpty()
-//                    ? Mono.just(Map.of())
-//                    : categoryRepository.checkCategoryVisibilityBatch(categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
-//                      .collectMap(CategoryVisibilityRecord::category_id, CategoryVisibilityRecord::visible);
-//
-//        });
-
-//        // Get all userId maps
-//        Set<UUID> allUserIds = new HashSet<>();
-//        reports.forEach(report -> {
-//            if(report.getReporterId() != null) allUserIds.add(report.getReporterId());
-//            if(report.getReportedUserId() != null) allUserIds.add(report.getReportedUserId());
-//            if(report.getAssignedModeratorId() != null) allUserIds.add(report.getAssignedModeratorId());
-//            if(report.getReviewedBy() != null) allUserIds.add(report.getReviewedBy());
-//        });
-//
-//        Mono<Map<UUID, Boolean>> profileVisibilityMap = allUserIds.isEmpty()
-//                ? Mono.just(Map.of())
-//                : appUserRepository.checkProfileVisibilityBatch(new ArrayList<>(allUserIds), viewerId, isAdmin, isModeratorOrAdmin)
-//                  .collectMap(ProfileVisibilityRecord::userId, ProfileVisibilityRecord::visible);
-
+        // Batch fetch all users
+        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                .collectMap(UserProjection::keycloak_id)
+                .defaultIfEmpty(new HashMap<>());
 
         return Mono.zip(
-                reportersMap,
-                reportedUserMap,
                 threadsDetailMap,
-                assignedModeratorsMap,
-                reviewersMap
-//                categoryVisibilityMap,
-//                profileVisibilityMap
+                usersMap
         ).map(tuple -> {
-            Map<UUID, UserDetails> reporters = tuple.getT1();
-            Map<UUID, UserDetails> reportedUsers = tuple.getT2();
-            Map<UUID, ThreadDetails> threads = tuple.getT3();
-            Map<UUID, UserDetails> assignedModerators = tuple.getT4();
-            Map<UUID, UserDetails> reviewers = tuple.getT5();
-//            Map<UUID, Boolean> categoryVisible = tuple.getT6();
-//            Map<UUID, Boolean> profileVisible = tuple.getT7();
 
-//            log.info("Category visibility map: {}", categoryVisible);
+            Map<UUID, ThreadProjection> threads = tuple.getT1();
+            Map<UUID, UserProjection> users = tuple.getT2();
 
             List<ReportResponse> responses = reports.stream()
                     .map(report -> {
 
-                        ThreadDetails thread = report.getThreadId() != null
-                                ? threads.getOrDefault(report.getThreadId(), ThreadEntity.defaultThread())
-                                : ThreadEntity.defaultThread();
+                        UserProjection reporter = users.getOrDefault(report.getReporterId(), null);
 
-//                        UUID categoryId = thread != null? thread.getCategoryId() : null;
-//                        boolean canViewCategory = categoryId != null && categoryVisible.getOrDefault(categoryId, false);
-//
-//                        CanViewProfile canViewProfile = new CanViewProfile(
-//                                profileVisible.getOrDefault(report.getReporterId(), false),
-//                                profileVisible.getOrDefault(report.getReportedUserId(), false),
-//                                profileVisible.getOrDefault(report.getAssignedModeratorId(), false),
-//                                profileVisible.getOrDefault(report.getReviewedBy(), false)
-//                        );
+                        UserProjection reportedUser = users.getOrDefault(report.getReportedUserId(), null);
+
+                        ThreadProjection thread = threads.getOrDefault(report.getThreadId(), null);
+
+                        UserProjection assignedModerator = users.getOrDefault(report.getAssignedModeratorId(), null);
+
+                        UserProjection reviewer = users.getOrDefault(report.getReviewedBy(), null);
+
+
+                        UserDetails reporterDetails = reporter != null ? reporter.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                        UserDetails reportedUserDetails = reportedUser != null ?  reportedUser.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                        ThreadDetails threadDetails = thread != null ? thread.toMinimalThreadDetails() : ThreadDetails.defaultThread();
+
+                        UserDetails assignedModeratorDetails = assignedModerator != null ? assignedModerator.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                        UserDetails reviewerDetails = reviewer != null ? reviewer.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                        Boolean canView = thread != null ? thread.can_view() : false;
 
                         return mapToTypedResponseWithData(
                                 report,
-
-                                report.getReporterId() != null
-                                        ? reporters.getOrDefault(report.getReporterId(), AppUserEntity.defaultUser())
-                                        : AppUserEntity.defaultUser(),
-
-                                report.getReportedUserId() != null
-                                        ? reportedUsers.getOrDefault(report.getReportedUserId(), AppUserEntity.defaultUser())
-                                        : AppUserEntity.defaultUser(),
-
-                                thread,
-
-                                report.getAssignedModeratorId() != null
-                                        ? assignedModerators.getOrDefault(report.getAssignedModeratorId(), AppUserEntity.defaultUser())
-                                        : AppUserEntity.defaultUser(),
-
-                                report.getReviewedBy()  != null
-                                        ? reviewers.getOrDefault(report.getReviewedBy(), AppUserEntity.defaultUser())
-                                        : AppUserEntity.defaultUser()
-//
-//                                canViewCategory,
-//
-//                                canViewProfile
-
+                                reporterDetails,
+                                reportedUserDetails,
+                                threadDetails,
+                                assignedModeratorDetails,
+                                reviewerDetails,
+                                canView
                         );
                     })
                     .toList();
@@ -1133,22 +1013,12 @@ public class ReportServiceImpl implements ReportService {
             return new EnrichedReportData(
                     responses,
                     reports,
-                    reporters,
-                    reportedUsers,
                     threads,
-                    assignedModerators,
-                    reviewers
+                    users
             );
 
         });
     }
-
-    private record CanViewProfile(
-            boolean reporter,
-            boolean reportedUser,
-            boolean assignedModerator,
-            boolean reviewer
-    ){};
 
     /**
      * Maps a report to a response WITH enrichment data.
@@ -1156,159 +1026,23 @@ public class ReportServiceImpl implements ReportService {
 
     private ReportResponse mapToTypedResponseWithData(
             ContentReportEntity report,
-            UserDetails reporter,
-            UserDetails reportedUser,
-            ThreadDetails thread,
-            UserDetails assignedModerator,
-            UserDetails reviewer
-//            boolean canViewCategory,
-//            CanViewProfile canViewProfile
+            UserDetails reporterDetails,
+            UserDetails reportedUserDetails,
+            ThreadDetails threadDetails,
+            UserDetails assignedModeratorDetails,
+            UserDetails reviewerDetails,
+            Boolean canView
     ) {
 
-//        UUID reporterId = report.getReporterId();
-//        String reporterDisplayName = reporter.getDisplayName();
-//        String reporterAvatarUrl = canViewProfile.reporter? reporter.getAvatarUrl(): null;
-//
-//        if(report.getIsAnonymous()){
-//            reporterId = null;
-//            reporterDisplayName = null;
-//            reporterAvatarUrl = null;
-//        }
-//
-//        String reportedUserAvatarUrl = canViewProfile.reportedUser? reportedUser.getAvatarUrl(): null;
-//        String assignedModeratorAvatarUrl = canViewProfile.assignedModerator? assignedModerator.getAvatarUrl(): null;
-//        String reviewerAvatarUrl = canViewProfile.reviewer? reviewer.getAvatarUrl(): null;
-//
-////        String threadTitle = canViewCategory? thread.getTitle() : "[Content Unavailable]";
-//
-//        String threadTitle = canViewCategory? thread.getTitle() : "[Content Unavailable]";
-//        String postContent = canViewCategory? report.getPostContent(): "[Content Unavailable]";
-
-        if(Boolean.TRUE.equals(report.getIsAnonymous())){
-            reporter = AppUserEntity.defaultUser();
-        }
-
-        return switch (report.getTargetType()){
-            case THREAD -> ThreadReportResponse.builder()
-                    .id(report.getId())
-
-                    // Reporter info
-                    .reporter(reporter)
-
-                    // Target info
-                    .targetType(report.getTargetType())
-                    .thread(thread)
-
-                    // Report details
-                    .isAnonymous(report.getIsAnonymous())
-                    .reportCategory(report.getReportCategory())
-                    .severity(report.getSeverity())
-                    .reason(report.getReason())
-                    .details(report.getDetails())
-                    .status(report.getStatus())
-
-                    // Moderation info
-                    .assignedModerator(assignedModerator)
-                    .assignedAt(report.getAssignedAt())
-                    .actionTaken(report.getActionTaken())
-                    .actionTakenDetails(report.getActionTakenDetails())
-                    .dismissalReason(report.getDismissalReason())
-                    .resolutionNotes(report.getResolutionNotes())
-                    .reviewedAt(report.getReviewedAt())
-                    .reviewer(reviewer)
-
-                    // Timestamps
-                    .reportedAt(report.getReportedAt())
-                    .lastModifiedAt(report.getLastModifiedAt())
-                    .build();
-
-            case POST -> PostReportResponse.builder()
-                    .id(report.getId())
-
-                    // Reporter info
-                    .reporter(reporter)
-
-                    // Target info
-                    .targetType(report.getTargetType())
-                    .postId(report.getPostId())
-                    .postContent(report.getPostContent())
-                    // Thread context - optional, but if threadId exists, thread should exist
-                    .thread(thread)
-
-
-                    // Reported user - OPTIONAL for POST reports
-                    .reportedUser(reportedUser)
-
-                    // Report details
-                    .isAnonymous(report.getIsAnonymous())
-                    .reportCategory(report.getReportCategory())
-                    .severity(report.getSeverity())
-                    .reason(report.getReason())
-                    .details(report.getDetails())
-                    .status(report.getStatus())
-
-                    // Moderation info
-                    .assignedModerator(assignedModerator)
-                    .assignedAt(report.getAssignedAt())
-                    .actionTaken(report.getActionTaken())
-                    .actionTakenDetails(report.getActionTakenDetails())
-                    .dismissalReason(report.getDismissalReason())
-                    .resolutionNotes(report.getResolutionNotes())
-                    .reviewedAt(report.getReviewedAt())
-                    .reviewer(reviewer)
-
-                    // Timestamps
-                    .reportedAt(report.getReportedAt())
-                    .lastModifiedAt(report.getLastModifiedAt())
-                    .build();
-
-            case USER -> UserReportResponse.builder()
-                    .id(report.getId())
-
-                    // Reporter info
-                    .reporter(reporter)
-
-                    // Target info
-                    .targetType(report.getTargetType())
-
-                    // User fields - REQUIRED
-                    .reportedUser(reportedUser)
-
-                    // Report details
-                    .isAnonymous(report.getIsAnonymous())
-                    .reportCategory(report.getReportCategory())
-                    .severity(report.getSeverity())
-                    .reason(report.getReason())
-                    .details(report.getDetails())
-                    .status(report.getStatus())
-
-                    // Moderation info
-                    .assignedModerator(assignedModerator)
-                    .assignedAt(report.getAssignedAt())
-                    .actionTaken(report.getActionTaken())
-                    .actionTakenDetails(report.getActionTakenDetails())
-                    .dismissalReason(report.getDismissalReason())
-                    .resolutionNotes(report.getResolutionNotes())
-                    .reviewedAt(report.getReviewedAt())
-                    .reviewer(reviewer)
-
-                    // Timestamps
-                    .reportedAt(report.getReportedAt())
-                    .lastModifiedAt(report.getLastModifiedAt())
-                    .build();
-
-        };
+        return reportResponseMapper.toResponse(report, reporterDetails, reportedUserDetails, threadDetails, assignedModeratorDetails, reviewerDetails, canView);
 
     }
 
     private record EnrichedReportData(
             List<ReportResponse> responses,
             List<ContentReportEntity> reports,
-            Map<UUID, UserDetails> reporters,
-            Map<UUID, UserDetails> reportedUsers,
-            Map<UUID, ThreadDetails> threads,
-            Map<UUID, UserDetails> assignedModerators,
-            Map<UUID, UserDetails> reviewers
+            Map<UUID, ThreadProjection> threads,
+            Map<UUID, UserProjection> users
     ){}
 
     private FilterMetadata<ReportFilterDto> buildAllReportFilters(EnrichedReportData data){
@@ -1319,10 +1053,10 @@ public class ReportServiceImpl implements ReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> reporterOptions = data.reporters().entrySet().stream()
+        List<FilterOption> reporterOptions = data.users().entrySet().stream()
                 .map(entry -> {
                     UUID reporterId = entry.getKey();
-                    UserDetails reporter = entry.getValue();
+                    UserDetails reporter = entry.getValue().toUserDetails();
                     long count = reporterCounts.getOrDefault(reporterId, 0L);
                     return FilterOption.ofUser(
                             reporterId,
@@ -1332,6 +1066,7 @@ public class ReportServiceImpl implements ReportService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1343,10 +1078,10 @@ public class ReportServiceImpl implements ReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> reportedUserOptions = data.reportedUsers().entrySet().stream()
+        List<FilterOption> reportedUserOptions = data.users().entrySet().stream()
                 .map(entry -> {
                     UUID reportedUserId = entry.getKey();
-                    UserDetails reportedUser = entry.getValue();
+                    UserDetails reportedUser = entry.getValue().toUserDetails();
                     long count = reportedUserCounts.getOrDefault(reportedUserId, 0L);
                     return FilterOption.ofUser(
                             reportedUserId,
@@ -1356,6 +1091,7 @@ public class ReportServiceImpl implements ReportService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1372,7 +1108,7 @@ public class ReportServiceImpl implements ReportService {
         List<FilterOption> threadOptions = data.threads().entrySet().stream()
                 .map(entry -> {
                     UUID threadId = entry.getKey();
-                    ThreadDetails thread = entry.getValue();
+                    ThreadDetails thread = entry.getValue().toThreadDetails();
                     long count = threadCounts.getOrDefault(threadId, 0L);
                     return FilterOption.ofEntity(
                             threadId,
@@ -1392,10 +1128,10 @@ public class ReportServiceImpl implements ReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> assignedModeratorOptions = data.assignedModerators().entrySet().stream()
+        List<FilterOption> assignedModeratorOptions = data.users().entrySet().stream()
                 .map(entry -> {
                     UUID moderatorId = entry.getKey();
-                    UserDetails moderator = entry.getValue();
+                    UserDetails moderator = entry.getValue().toUserDetails();
                     long count = assignedModeratorCounts.getOrDefault(moderatorId, 0L);
                     return FilterOption.ofUser(
                             moderatorId,
@@ -1405,6 +1141,7 @@ public class ReportServiceImpl implements ReportService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1416,10 +1153,10 @@ public class ReportServiceImpl implements ReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> reviewerOptions = data.reviewers().entrySet().stream()
+        List<FilterOption> reviewerOptions = data.users().entrySet().stream()
                 .map(entry -> {
                     UUID reviewerId = entry.getKey();
-                    UserDetails reviewer = entry.getValue();
+                    UserDetails reviewer = entry.getValue().toUserDetails();
                     long count = reviewerCounts.getOrDefault(reviewerId, 0L);
                     return FilterOption.ofUser(
                             reviewerId,
@@ -1429,6 +1166,7 @@ public class ReportServiceImpl implements ReportService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 

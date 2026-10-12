@@ -14,4 +14,15 @@ public enum PostType {
     PostType(String displayName) {
         this.displayName = displayName;
     }
+
+    public static PostType fromString(String value){
+        if(value == null){
+            return null;
+        }
+        try {
+            return PostType.valueOf(value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 }

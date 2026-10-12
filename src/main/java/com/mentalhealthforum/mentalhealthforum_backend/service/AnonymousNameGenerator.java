@@ -101,4 +101,23 @@ public class AnonymousNameGenerator {
         }
         return "Anonymous_" + normalized;
     }
+
+    public static String deriveAnonymousInitials(String anonymousIdentifier){
+        if(anonymousIdentifier == null || anonymousIdentifier.isBlank()){
+            return "AU";
+        }
+
+        // Strip "Anonymous_" prefix
+        String suffix = anonymousIdentifier.startsWith("Anonymous_")
+                ? anonymousIdentifier.substring("Anonymous_".length())
+                : anonymousIdentifier;
+
+        if(suffix.isBlank()){
+            return "AU";
+        }
+
+        // First two letters, uppercase
+        return suffix.substring(0, Math.min(2, suffix.length())).toUpperCase();
+    }
+
 }

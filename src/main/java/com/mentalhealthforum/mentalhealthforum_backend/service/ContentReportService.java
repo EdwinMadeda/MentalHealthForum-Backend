@@ -13,7 +13,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.UUID;
 
-public interface ReportService {
+public interface ContentReportService {
 
     // TODO: Future - Check if user is report-banned
     // if (userIsReportBanned(reporterId)) {

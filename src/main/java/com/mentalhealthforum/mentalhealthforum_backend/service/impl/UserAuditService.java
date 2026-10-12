@@ -80,10 +80,10 @@ public interface UserAuditService {
     );
 
     // Retrieves the full audit history for a user, ordered newest first.
-    Flux<UserHistoryEntry> getUserHistoryList(UUID userId);
+    Flux<UserHistoryEntry> getUserHistoryList(UUID userId, ViewerContext viewerContext);
 
     // Retrieves the most recent N audit history entries for a user.
-    Flux<UserHistoryEntry> getRecentUserHistory(UUID userId);
+    Flux<UserHistoryEntry> getRecentUserHistory(UUID userId, ViewerContext viewerContext);
 
     // Retrieves paginated audit history for users (admin-view)
     Mono<PaginatedResponse<UserHistoryEntry>> getUserHistoryPaginated(

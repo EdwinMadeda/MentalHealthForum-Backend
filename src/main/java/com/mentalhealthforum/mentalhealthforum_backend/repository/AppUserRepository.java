@@ -1,6 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.repository;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.ProfileVisibilityRecord;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import org.springframework.data.r2dbc.repository.Modifying;
 import org.springframework.data.r2dbc.repository.Query;
@@ -25,6 +26,46 @@ public interface AppUserRepository extends R2dbcRepository<AppUserEntity, UUID> 
     Mono<AppUserEntity> findAppUserByEmail(String email);
 
     Mono<Boolean> existsByKeycloakId(UUID keycloakId);
+
+
+    @Query("""
+        SELECT u.keycloak_id,
+               u.first_name,
+               u.last_name,
+               u.username,
+               u.display_name,
+               u.avatar_url,
+               u.last_active_at
+            profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS is_visible
+        FROM app_users u
+        WHERE u.keycloak_id = :userId
+    """)
+    Mono<UserProjection> findUserProjectionByKeycloakId(
+            @Param("userIds") UUID userId,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin
+    );
+
+    @Query("""
+        SELECT u.keycloak_id,
+               u.first_name,
+               u.last_name,
+               u.username,
+               u.display_name,
+               u.avatar_url,
+               u.last_active_at
+            profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS is_visible
+        FROM app_users u
+        WHERE u.keycloak_id IN (:userIds)
+    """)
+    Flux<UserProjection> findUserProjectionsByKeycloakIds(
+            @Param("userIds") List<UUID> userIds,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin
+    );
+
 
     /**
      * Batch fetch users by Keycloak IDs

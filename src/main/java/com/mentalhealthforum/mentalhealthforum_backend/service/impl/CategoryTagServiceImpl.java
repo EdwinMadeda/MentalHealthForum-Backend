@@ -2,6 +2,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
@@ -11,7 +12,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.ModerationAction;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.TagSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiException;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
-import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryTagAssignmentEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryTagEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryEntity;
@@ -48,21 +48,18 @@ public class CategoryTagServiceImpl implements CategoryTagService {
     private final CategoryTagAssignmentRepository categoryTagAssignmentRepository;
     private final CategoryRepository categoryRepository;
     private final AppUserRepository appUserRepository;
-    private final AppUserService appUserService;
 
     public CategoryTagServiceImpl(
             TransactionalOperator transactionalOperator,
             CategoryTagRepository categoryTagRepository,
             CategoryTagAssignmentRepository categoryTagAssignmentRepository,
             CategoryRepository categoryRepository,
-            AppUserRepository appUserRepository,
-            AppUserService appUserService) {
+            AppUserRepository appUserRepository) {
         this.transactionalOperator = transactionalOperator;
         this.categoryTagRepository = categoryTagRepository;
         this.categoryTagAssignmentRepository = categoryTagAssignmentRepository;
         this.categoryRepository = categoryRepository;
         this.appUserRepository = appUserRepository;
-        this.appUserService = appUserService;
     }
 
     @Override
@@ -79,7 +76,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
         return validateAndNormalizeTag(request.name())
                 .flatMap(validated -> validateTagNotExists(validated.name, validated.slug)
                         .then(createTagEntity(validated.name, validated.slug, request.description(), userId)))
-                .flatMap(this::enrichSingleTagWithData)
+                .flatMap(tag -> enrichSingleTagWithData(tag, viewerContext))
                 .as(transactionalOperator::transactional);
     }
 
@@ -88,11 +85,11 @@ public class CategoryTagServiceImpl implements CategoryTagService {
     public Mono<CategoryTagResponse> updateTag(UUID tagId, CategoryTagRequest request, ViewerContext viewerContext){
 
         return ModerationAction.CATEGORY_TAG_UPDATED.checkPermission(viewerContext)
-                .then(doUpdateTag(tagId, request));
+                .then(doUpdateTag(tagId, request, viewerContext));
 
     }
 
-    private Mono<CategoryTagResponse> doUpdateTag(UUID tagId, CategoryTagRequest request) {
+    private Mono<CategoryTagResponse> doUpdateTag(UUID tagId, CategoryTagRequest request, ViewerContext viewerContext) {
         return categoryTagRepository.findById(tagId)
                 .switchIfEmpty(Mono.error(new ApiException("Tag not found", ErrorCode.RESOURCE_NOT_FOUND)))
                 .flatMap(existingTag -> validateAndNormalizeTag(request.name())
@@ -107,7 +104,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
 
                             return updateTagEntity(existingTag, existingTag.getName(), existingTag.getSlug(), request.description());
                         }))
-                .flatMap(this::enrichSingleTagWithData)
+                .flatMap(tag -> enrichSingleTagWithData(tag, viewerContext))
                 .as(transactionalOperator::transactional);
     }
 
@@ -139,29 +136,29 @@ public class CategoryTagServiceImpl implements CategoryTagService {
     }
 
     @Override
-    public Mono<CategoryTagResponse> getTagById(UUID tagId){
+    public Mono<CategoryTagResponse> getTagById(UUID tagId, ViewerContext viewerContext){
         return categoryTagRepository.findById(tagId)
                 .switchIfEmpty(Mono.error(new ApiException("Tag not found", ErrorCode.RESOURCE_NOT_FOUND)))
-                .flatMap(this::enrichSingleTagWithData);
+                .flatMap(tag -> enrichSingleTagWithData(tag, viewerContext));
     }
 
     @Override
-    public Mono<CategoryTagResponse> getTagByName(String name){
+    public Mono<CategoryTagResponse> getTagByName(String name, ViewerContext viewerContext){
         String normalizedName = NormalizeUtils.normalizeTag(name);
         return categoryTagRepository.findByName(name)
                 .switchIfEmpty(Mono.error(new ApiException("Tag not found", ErrorCode.RESOURCE_NOT_FOUND)))
-                .flatMap(this::enrichSingleTagWithData);
+                .flatMap(tag -> enrichSingleTagWithData(tag, viewerContext));
     }
 
     @Override
-    public Mono<CategoryTagResponse> getTagBySlug(String slug){
+    public Mono<CategoryTagResponse> getTagBySlug(String slug, ViewerContext viewerContext){
         return categoryTagRepository.findBySlug(slug)
                 .switchIfEmpty(Mono.error(new ApiException("Tag not found", ErrorCode.RESOURCE_NOT_FOUND)))
-                .flatMap(this::enrichSingleTagWithData);
+                .flatMap(tag -> enrichSingleTagWithData(tag, viewerContext));
     }
 
     @Override
-    public Mono<PaginatedResponse<CategoryTagResponse>> getAllTags(int page, int size, String search, TagSortField sortBy, String sortDirection){
+    public Mono<PaginatedResponse<CategoryTagResponse>> getAllTags(int page, int size, String search, TagSortField sortBy, String sortDirection, ViewerContext viewerContext){
         if(page < 0 || size <= 0){
             throw new InvalidPaginationException();
         }
@@ -191,7 +188,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
-                    return enrichTagsWithBatchData(tags)
+                    return enrichTagsWithBatchData(tags, viewerContext)
                             .map(enriched ->
                                     new PaginatedResponse<>(enriched, page, size, totalCount, filters)
                             );
@@ -218,7 +215,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                 .then(checkNotAlreadyAssigned(categoryId, tagId))
                 .then(validateTagLimit(categoryId))
                 .then(createAssignment(categoryId, tagId, userId))
-                .flatMap(this::mapAssignmentToResponse)
+                .flatMap(tagAssignment -> mapAssignmentToResponse(tagAssignment, viewerContext))
                 .as(transactionalOperator::transactional);
     }
 
@@ -250,7 +247,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                             .then(checkNotAlreadyAssigned(categoryId, tagId))
                             .then(validateTagLimit(categoryId))
                             .then(createAssignment(categoryId, tagId, userId))
-                            .flatMap(this::mapAssignmentToResponse);
+                            .flatMap(tagAssignment -> mapAssignmentToResponse(tagAssignment, viewerContext));
                 })
                 .as(transactionalOperator::transactional);
     }
@@ -299,7 +296,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                     return validateCategoryExists(categoryId)
                             .then(validateAssignmentExists(categoryId, tagId))
                             .thenMany(categoryTagAssignmentRepository.findByCategoryIdAndTagId(categoryId, tagId))
-                            .flatMap(this::mapAssignmentToResponse)
+                            .flatMap(tagAssignment -> mapAssignmentToResponse(tagAssignment, viewerContext))
                             .flatMap(response -> {
                                 return categoryTagAssignmentRepository.deleteByCategoryIdAndTagId(categoryId, tagId)
                                         .then(Mono.just(response));
@@ -316,15 +313,15 @@ public class CategoryTagServiceImpl implements CategoryTagService {
     }
 
     @Override
-    public Flux<CategoryTagResponse> getEnrichedTagsForCategory(UUID categoryId){
+    public Flux<CategoryTagResponse> getEnrichedTagsForCategory(UUID categoryId, ViewerContext viewerContext){
         return categoryTagRepository.findByCategoryId(categoryId)
-                .flatMap(this::enrichSingleTagWithData);
+                .flatMap(tag -> enrichSingleTagWithData(tag, viewerContext));
     }
 
     @Override
-    public Flux<CategoryTagAssignmentResponse> getAssignmentsForCategory(UUID categoryId){
+    public Flux<CategoryTagAssignmentResponse> getAssignmentsForCategory(UUID categoryId, ViewerContext viewerContext){
         return categoryTagAssignmentRepository.findByCategoryId(categoryId)
-                .flatMap(this::mapAssignmentToResponse);
+                .flatMap(tagAssignment -> mapAssignmentToResponse(tagAssignment, viewerContext));
     }
 
     @Override
@@ -341,7 +338,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
 
         // Get current tags for this category
         return validateTagIds(newTagIds)
-                .then( getEnrichedTagsForCategory(categoryId)
+                .then(getEnrichedTagsForCategory(categoryId, viewerContext)
                         .collectList()
                         .flatMap(existingTags -> {
                             // Tags to remove: IDs not in new list
@@ -512,23 +509,41 @@ public class CategoryTagServiceImpl implements CategoryTagService {
         return categoryTagAssignmentRepository.save(assignment);
     }
 
-    private Mono<CategoryTagAssignmentResponse> mapAssignmentToResponse(CategoryTagAssignmentEntity assignment){
+    private Mono<CategoryTagAssignmentResponse> mapAssignmentToResponse(CategoryTagAssignmentEntity assignment, ViewerContext viewerContext){
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
+
         return Mono.zip(
-                categoryRepository.findById(assignment.getCategoryId()),
+
+                categoryRepository.findCategoryProjectionById(
+                        assignment.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                ).defaultIfEmpty(CategoryProjection.EMPTY),
+
                 categoryTagRepository.findById(assignment.getTagId()),
-                appUserService.getUserDetails(assignment.getAssignedBy())
+
+                appUserRepository.findUserProjectionByKeycloakId(
+                        assignment.getAssignedBy(), viewerId, isAdmin, isModeratorOrAdmin
+                ).defaultIfEmpty(UserProjection.EMPTY)
+
         ).map(tuple -> {
-            CategoryEntity category = tuple.getT1();
+            CategoryProjection category = tuple.getT1();
             CategoryTagEntity tag = tuple.getT2();
-            UserDetails userDetails = tuple.getT3();
+            UserProjection assignedBy = tuple.getT3();
+
+
+            CategoryDetails categoryDetails = category.id() != null ? category.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
+
+            CategoryTagDetails categoryTagDetails = tag.toCategoryTagDetails();
+
+            UserDetails assignedByDetails = assignedBy.keycloak_id() != null ? assignedBy.toMinimalUserDetails() : UserDetails.defaultUser();
+
             return CategoryTagAssignmentResponse.builder()
-                    .categoryId(assignment.getCategoryId())
-                    .categoryName(category.getName())
-                    .tagId(assignment.getTagId())
-                    .tagName(tag.getName())
-                    .tagDescription(tag.getDescription())
-                    .assignedBy(assignment.getAssignedBy())
-                    .assignedByDisplayName(userDetails.getDisplayName())
+                    .category(categoryDetails)
+                    .tag(categoryTagDetails)
+                    .assignedBy(assignedByDetails)
                     .assignedAt(assignment.getAssignedAt())
                     .build();
         });
@@ -538,16 +553,27 @@ public class CategoryTagServiceImpl implements CategoryTagService {
     /**
      * Enriches a single category tag..
      */
-    private Mono<CategoryTagResponse> enrichSingleTagWithData(CategoryTagEntity tag){
+    private Mono<CategoryTagResponse> enrichSingleTagWithData(CategoryTagEntity tag, ViewerContext viewerContext){
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
 
         return Mono.zip(
-                appUserService.getUserDetails(tag.getCreatedBy()),
+
+                appUserRepository.findUserProjectionByKeycloakId(
+                        tag.getCreatedBy(), viewerId, isAdmin, isModeratorOrAdmin
+                ).defaultIfEmpty(UserProjection.EMPTY),
+
                 categoryTagRepository.countByTagId(tag.getId())
+
         ).map(tuple -> {
-            UserDetails creator = tuple.getT1();
+            UserProjection creator = tuple.getT1();
             Long usage = tuple.getT2();
 
-            return mapToResponseWithData(tag, creator, usage);
+            UserDetails creatorDetails = creator.keycloak_id() != null ? creator.toMinimalUserDetails() : UserDetails.defaultUser();
+
+            return mapToResponseWithData(tag, creatorDetails, usage);
         });
     }
 
@@ -556,11 +582,16 @@ public class CategoryTagServiceImpl implements CategoryTagService {
      * Uses batch fetching to avoid N+1 queries.
      */
     private Mono<List<CategoryTagResponse>> enrichTagsWithBatchData(
-        List<CategoryTagEntity> tags
+        List<CategoryTagEntity> tags,
+        ViewerContext viewerContext
     ){
         if(tags.isEmpty()){
             return Mono.just(List.of());
         }
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
 
         List<UUID> tagIds = tags.stream()
                 .map(CategoryTagEntity::getId)
@@ -579,26 +610,27 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                 .defaultIfEmpty(new HashMap<>());
 
         // Batch fetch creator details
-        Mono<Map<UUID, UserDetails>> creatorDetailsMap = Mono.just(new HashMap<>());
-        if(!creatorsIds.isEmpty()){
-            creatorDetailsMap = appUserRepository
-                    .findAppUsersByKeycloakIds(creatorsIds)
-                    .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        Mono<Map<UUID, UserProjection>> creatorDetailsMap = appUserRepository
+                    .findUserProjectionsByKeycloakIds(creatorsIds, viewerId, isAdmin, isModeratorOrAdmin)
+                    .collectMap(UserProjection::keycloak_id)
                     .defaultIfEmpty(new HashMap<>());
 
-        }
 
         return Mono.zip(usageCountMap, creatorDetailsMap)
                 .map(tuple ->{
                     Map<UUID, Long> usageCounts = tuple.getT1();
-                    Map<UUID, UserDetails> creatorDetails = tuple.getT2();
+                    Map<UUID, UserProjection> creators = tuple.getT2();
 
                     return tags.stream()
                             .map(tag -> {
                                 Long usage = usageCounts.getOrDefault(tag.getId(), 0L);
-                                UserDetails creator = creatorDetails.get(tag.getCreatedBy());
 
-                                return mapToResponseWithData(tag, creator, usage);
+                                UserProjection creator = creators.getOrDefault(tag.getCreatedBy(), null);
+
+
+                                UserDetails creatorDetails = creator != null? creator.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                                return mapToResponseWithData(tag, creatorDetails, usage);
                             })
                             .toList();
                 });

@@ -69,42 +69,55 @@ public interface ThreadBookmarkRepository extends R2dbcRepository<BookmarkEntity
 
 
     @Query("""
-        SELECT b.id as bookmark_id,
-               t.id as thread_id,
-               t.title,
-               t.category_id,
-               t.creator_id,
-               t.post_count,
-               t.view_count,
-               t.last_activity_at,
-               t.thread_status,
-               t.thread_type,
-               t.content_warning_type,
-               b.created_at as bookmarked_at,
-               b.notes as bookmark_notes
-        FROM thread_bookmarks b
-        INNER JOIN forum_threads t ON b.thread_id = t.id
-        WHERE b.id = :bookmarkId AND b.user_id = :userId
+            SELECT b.id as bookmark_id,
+                   b.notes as bookmark_notes,
+                   b.created_at as bookmarked_at,
+                   t.id as thread_id,
+                   t.title,
+                   t.thread_type,
+                   t.thread_status,
+                   t.post_count,
+                   t.view_count,
+                   t.last_activity_at,
+                   t.content_warning_type,
+                   t.is_sticky,
+                   t.is_featured,
+                   t.is_deleted,
+                   t.category_id,
+                   t.creator_id,
+                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+            FROM thread_bookmarks b
+            INNER JOIN forum_threads t ON b.thread_id = t.id
+            INNER JOIN forum_categories c ON t.category_id = c.id
+            WHERE b.id = :bookmarkId AND b.user_id = :viewerId
+            AND t.is_deleted = false
         """)
     Mono<BookmarkedThreadRecord> findBookmarkById(
         @Param("bookmarkId") UUID bookmarkId,
-        @Param("userId") UUID userId
+        @Param("viewerId") UUID viewerId,
+        @Param("isAdmin") boolean isAdmin,
+        @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+        @Param("isVerified") boolean isVerified
     );
 
     @Query("""
         SELECT b.id as bookmark_id,
+               b.notes as bookmark_notes,
+               b.created_at as bookmarked_at,
                t.id as thread_id,
                t.title,
-               t.category_id,
-               t.creator_id,
+               t.thread_type,
+               t.thread_status,
                t.post_count,
                t.view_count,
                t.last_activity_at,
-               t.thread_status,
-               t.thread_type,
                t.content_warning_type,
-               b.created_at as bookmarked_at,
-               b.notes as bookmark_notes
+               t.is_sticky,
+               t.is_featured,
+               t.is_deleted,
+               t.category_id,
+               t.creator_id,
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
         FROM forum_threads t
         INNER JOIN thread_bookmarks b ON t.id = b.thread_id
         INNER JOIN forum_categories c ON t.category_id = c.id

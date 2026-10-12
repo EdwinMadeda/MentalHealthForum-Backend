@@ -299,13 +299,6 @@ public class AppUserServiceImpl implements AppUserService {
                 .flatMap(appUser -> enrichSingleUserWithConnectionStatus(appUser, viewerContext));
     }
 
-    @Override
-    public Mono<UserDetails> getUserDetails(UUID userId) {
-        return appUserRepository.findAppUserByKeycloakId(userId.toString())
-                .map(AppUserEntity::toUserDetails)
-                .defaultIfEmpty(AppUserEntity.defaultUser());
-    }
-
     @Deprecated
     private String generateDefaultBio(String firstName, String lastName) {
         if (firstName != null && lastName != null) {

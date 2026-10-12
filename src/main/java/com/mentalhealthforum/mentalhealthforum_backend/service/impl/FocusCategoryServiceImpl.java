@@ -7,6 +7,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.ThreadCount
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ErrorCode;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.FocusCategorySortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiException;
@@ -206,13 +207,20 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
         boolean isVerified = viewerContext.isVerified();
 
         return Mono.zip(
-                categoryService.getCategoryDetails(focusCategory.getCategoryId()),
+
+                categoryRepository.findCategoryProjectionById(
+                        focusCategory.getCategoryId(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                ).defaultIfEmpty(CategoryProjection.EMPTY),
+
                 threadRepository.countActiveThreadsByCategory(focusCategory.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+
         ).map(tuple-> {
-            CategoryDetails category = tuple.getT1();
+            CategoryProjection category = tuple.getT1();
             Long threadCount = tuple.getT2();
 
-            return mapResponseWithData(focusCategory, category, threadCount);
+            CategoryDetails categoryDetails = category.id() != null ? category.toCategoryDetailsWithParent() : CategoryDetails.defaultCategory();
+
+            return mapResponseWithData(focusCategory, categoryDetails, threadCount);
         });
     }
     /**
@@ -248,10 +256,13 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
                 .distinct()
                 .toList();
 
-        // Batch fetch category details
-        Mono<Map<UUID, CategoryDetails>> categoriesMap = categoryRepository
-                .findCategoriesByIds(categoryIds)
-                .collectMap(CategoryEntity::getId, CategoryEntity::toCategoryDetails);
+        // Batch fetch categories
+        Mono<Map<UUID, CategoryProjection>> categoriesMap = categoryRepository
+                .findCategoryProjectionsByIds(
+                        categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                )
+                .collectMap(CategoryProjection::id)
+                .defaultIfEmpty(new HashMap<>());
 
         // Batch fetch thread counts
         Mono<Map<UUID, Long>> threadCountMap = threadRepository
@@ -262,15 +273,18 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
 
         return Mono.zip(categoriesMap, threadCountMap)
                 .map(tuple -> {
-                    Map<UUID, CategoryDetails> categories = tuple.getT1();
+                    Map<UUID, CategoryProjection> categories = tuple.getT1();
                     Map<UUID, Long> threadCounts = tuple.getT2();
 
                     return focusCategories.stream()
                             .map(focusCategory -> {
-                                CategoryDetails category = categories.get(focusCategory.getCategoryId());
+                                CategoryProjection category = categories.getOrDefault(focusCategory.getCategoryId(), null);
+
                                 Long threadCount = threadCounts.getOrDefault(focusCategory.getCategoryId(), 0L);
 
-                                return mapResponseWithData(focusCategory, category, threadCount);
+                                CategoryDetails categoryDetails = category != null ? category.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
+
+                                return mapResponseWithData(focusCategory, categoryDetails, threadCount);
                             })
                             .toList();
                 });
@@ -287,7 +301,6 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
                 .notificationEnabled(focusCategory.getNotificationEnabled())
                 .focusedAt(focusCategory.getCreatedAt())
                 .category(category)
-//                .parentCategory(parentCategory)
                 .threadCount(threadCount.intValue())
                 .build();
     }

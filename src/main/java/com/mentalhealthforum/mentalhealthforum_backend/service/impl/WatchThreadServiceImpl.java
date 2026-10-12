@@ -4,6 +4,9 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.BookmarkStatusRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryProjection;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.WatchThreadRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.WatchThreadResponse;
@@ -11,15 +14,12 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadat
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.WatchThreadFilterDto;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ContentWarningType;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ErrorCode;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadType;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.WatchThreadSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiException;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
-import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
-import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.WatchThreadEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.*;
 import com.mentalhealthforum.mentalhealthforum_backend.service.AppUserService;
@@ -73,8 +73,8 @@ public class WatchThreadServiceImpl implements WatchThreadService {
 
         return validateThreadVisible(threadId, viewerContext)
                 .then(checkNotAlreadyWatching(userId, threadId))
-                .then(createWatch(userId, threadId))
-                .flatMap(watchThread -> enrichSingleWatchedThreadWithData(watchThread, userId))
+                .then(createWatch(threadId, viewerContext))
+                .flatMap(watchThread -> enrichSingleWatchedThreadWithData(watchThread, viewerContext))
                 .as(transactionalOperator::transactional);
     }
 
@@ -158,7 +158,7 @@ public class WatchThreadServiceImpl implements WatchThreadService {
                                 .build();
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
-                    return enrichWatchedThreadsWithBatchData(records, viewerId)
+                    return enrichWatchedThreadsWithBatchData(records, viewerContext)
                             .map(enriched -> {
 
                                 FilterMetadata<WatchThreadFilterDto> filters = buildWatchThreadFilter(enriched);
@@ -210,30 +210,59 @@ public class WatchThreadServiceImpl implements WatchThreadService {
                 });
     }
 
-    private Mono<WatchThreadRecord> createWatch(UUID userId, UUID threadId) {
+    private Mono<WatchThreadRecord> createWatch(UUID threadId, ViewerContext viewerContext) {
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
+
         WatchThreadEntity watchThreadEntity = WatchThreadEntity.builder()
-                .userId(userId)
+                .userId(viewerId)
                 .threadId(threadId)
                 .notificationEnabled(false)
                 .build();
         return watchThreadRepository.save(watchThreadEntity)
-                .flatMap(watchThread -> watchThreadRepository.findWatchById(watchThread.getId(), userId));
+                .flatMap(watchThread -> watchThreadRepository.findWatchById(
+                        watchThread.getId(),viewerId , isAdmin, isModeratorOrAdmin, isVerified)
+                );
     }
 
     /**
      * Enriches single watch thread.
      */
-    private Mono<WatchThreadResponse> enrichSingleWatchedThreadWithData(WatchThreadRecord record, UUID userId) {
+    private Mono<WatchThreadResponse> enrichSingleWatchedThreadWithData(
+            WatchThreadRecord record,
+            ViewerContext viewerContext
+    ) {
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
+
         return Mono.zip(
-                appUserService.getUserDetails(record.creator_id()),
-                categoryService.getCategoryDetails(record.category_id()),
-                threadBookmarkRepository.existsByUserIdAndThreadId(userId, record.thread_id())
+                appUserRepository.findUserProjectionByKeycloakId(
+                        record.creator_id(), viewerId, isAdmin, isModeratorOrAdmin
+                ).defaultIfEmpty(UserProjection.EMPTY),
+
+                categoryRepository.findCategoryProjectionById(
+                        record.category_id(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                ).defaultIfEmpty(CategoryProjection.EMPTY),
+
+                threadBookmarkRepository.existsByUserIdAndThreadId(viewerId, record.thread_id())
+
         ).map(tuple -> {
-            UserDetails creator = tuple.getT1();
-            CategoryDetails category = tuple.getT2();
+            UserProjection creator = tuple.getT1();
+            CategoryProjection category = tuple.getT2();
             Boolean isBookmarked = tuple.getT3();
 
-            return mapResponseWithData(record, creator, category, isBookmarked);
+            UserDetails creatorDetails = creator.keycloak_id() != null ? creator.toUserDetails() : UserDetails.defaultUser();
+
+            CategoryDetails categoryDetails = category.id() != null ? category.toCategoryDetailsWithParent() : CategoryDetails.defaultCategory();
+
+            ThreadDetails threadDetails = record.toThreadProjection().toThreadDetails();
+
+            return mapResponseWithData(record, threadDetails, creatorDetails, categoryDetails, isBookmarked);
         });
     }
 
@@ -243,7 +272,7 @@ public class WatchThreadServiceImpl implements WatchThreadService {
      */
     private Mono<EnrichedWatchThreadData> enrichWatchedThreadsWithBatchData(
         List<WatchThreadRecord> records,
-        UUID userId
+        ViewerContext viewerContext
     ){
         if(records.isEmpty()){
             return Mono.just(new EnrichedWatchThreadData(
@@ -253,6 +282,11 @@ public class WatchThreadServiceImpl implements WatchThreadService {
                     Map.of()
             ));
         }
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
 
         // Extract unique creator IDs
         List<UUID> creatorIds = records.stream()
@@ -268,16 +302,20 @@ public class WatchThreadServiceImpl implements WatchThreadService {
                 .distinct()
                 .toList();
 
-        // Batch fetch creator details
-        Mono<Map<UUID, UserDetails>> creatorsMap = appUserRepository
-                .findAppUsersByKeycloakIds(creatorIds)
-                .collectMap(AppUserEntity::getKeycloakId, AppUserEntity::toUserDetails)
+        // Batch fetch all creators
+        Mono<Map<UUID, UserProjection>> creatorsMap = appUserRepository
+                .findUserProjectionsByKeycloakIds(
+                        creatorIds, viewerId, isAdmin, isModeratorOrAdmin
+                )
+                .collectMap(UserProjection::keycloak_id)
                 .defaultIfEmpty(new HashMap<>());
 
-        // Batch fetch category details
-        Mono<Map<UUID, CategoryDetails>> categoriesMap = categoryRepository
-                .findCategoriesByIds(categoryIds)
-                .collectMap(CategoryEntity::getId, CategoryEntity::toCategoryDetails)
+        // Batch fetch all categories
+        Mono<Map<UUID, CategoryProjection>> categoriesMap = categoryRepository
+                .findCategoryProjectionsByIds(
+                        categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                )
+                .collectMap(CategoryProjection::id)
                 .defaultIfEmpty(new HashMap<>());
 
         // Batch fetch bookmark status (for each watched thread)
@@ -286,23 +324,35 @@ public class WatchThreadServiceImpl implements WatchThreadService {
                 .toList();
 
         Mono<Map<UUID, Boolean>> bookmarkStatusMap = threadBookmarkRepository
-                .findBookmarkStatusForThreads(userId, threadIds)
+                .findBookmarkStatusForThreads(viewerId, threadIds)
                 .collectMap(BookmarkStatusRecord::thread_id, BookmarkStatusRecord::is_bookmarked)
                 .defaultIfEmpty(new HashMap<>());
 
         return Mono.zip(creatorsMap, categoriesMap, bookmarkStatusMap)
                 .map(tuple -> {
-                    Map<UUID, UserDetails> creators = tuple.getT1();
-                    Map<UUID, CategoryDetails> categories = tuple.getT2();
+                    Map<UUID, UserProjection> creators = tuple.getT1();
+                    Map<UUID, CategoryProjection> categories = tuple.getT2();
                     Map<UUID, Boolean> bookmarkStatus = tuple.getT3();
 
                     List<WatchThreadResponse> responses = records.stream()
                             .map(record -> {
-                                UserDetails creator = creators.get(record.creator_id());
-                                CategoryDetails category = categories.get(record.category_id());
+
+                                UserProjection creator = creators.getOrDefault(record.creator_id(), null);
+
+                                CategoryProjection category = categories.getOrDefault(record.category_id(), null);
+
+
+
+                                UserDetails creatorDetails =  creator != null ? creator.toMinimalUserDetails() : UserDetails.defaultUser();
+
+                                CategoryDetails categoryDetails = category != null ? category.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
+
+                                ThreadDetails threadDetails = record.toThreadProjection().toMinimalThreadDetails();
+
                                 Boolean isBookmarked = bookmarkStatus.getOrDefault(record.thread_id(), false);
 
-                                return mapResponseWithData(record, creator, category, isBookmarked);
+
+                                return mapResponseWithData(record, threadDetails, creatorDetails, categoryDetails, isBookmarked);
                             })
                             .toList();
 
@@ -317,8 +367,9 @@ public class WatchThreadServiceImpl implements WatchThreadService {
 
     private WatchThreadResponse mapResponseWithData(
         WatchThreadRecord record,
-        UserDetails creator,
-        CategoryDetails category,
+        ThreadDetails threadDetails,
+        UserDetails creatorDetails,
+        CategoryDetails categoryDetails,
         Boolean isBookmarked
     ){
 
@@ -326,9 +377,9 @@ public class WatchThreadServiceImpl implements WatchThreadService {
                 .id(record.watch_id())
                 .notificationEnabled(record.notification_enabled())
                 .watchedAt(record.watched_at())
-                .thread(record.toThreadDetails())
-                .category(category)
-                .creator(creator)
+                .thread(threadDetails)
+                .category(categoryDetails)
+                .creator(creatorDetails)
 
                 .isBookmarked(isBookmarked)
                 .build();
@@ -337,8 +388,8 @@ public class WatchThreadServiceImpl implements WatchThreadService {
     private record EnrichedWatchThreadData(
             List<WatchThreadResponse> responses,
             List<WatchThreadRecord> records,
-            Map<UUID, UserDetails> creators,
-            Map<UUID, CategoryDetails> categories
+            Map<UUID, UserProjection> creators,
+            Map<UUID, CategoryProjection> categories
     ) {}
 
     /**
@@ -355,7 +406,7 @@ public class WatchThreadServiceImpl implements WatchThreadService {
         List<FilterOption> creatorOptions = data.creators.entrySet().stream()
                 .map(entry -> {
                     UUID creatorId = entry.getKey();
-                    UserDetails creator = entry.getValue();
+                    UserDetails creator = entry.getValue().toUserDetails();
                     long count = creatorCounts.getOrDefault(creatorId, 0L);
                     return FilterOption.ofUser(
                             creatorId,
@@ -378,7 +429,7 @@ public class WatchThreadServiceImpl implements WatchThreadService {
         List<FilterOption> categoryOptions = data.categories().entrySet().stream()
                 .map(entry -> {
                     UUID categoryId = entry.getKey();
-                    CategoryDetails category = entry.getValue();
+                    CategoryDetails category = entry.getValue().toCategoryDetails();
                     long count = categoryCounts.getOrDefault(categoryId, 0L);
                     return FilterOption.ofEntity(
                             categoryId,

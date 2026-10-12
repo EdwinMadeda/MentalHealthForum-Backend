@@ -52,15 +52,7 @@ public class CategoryTagEntity {
                 .id(this.id)
                 .name(this.name)
                 .slug(this.slug)
-                .build();
-    }
-
-
-    public static CategoryTagDetails defaultCategoryTag() {
-        return CategoryTagDetails.builder()
-                .id(null)
-                .name(null)
-                .slug(null)
+                .description(this.description)
                 .build();
     }
 

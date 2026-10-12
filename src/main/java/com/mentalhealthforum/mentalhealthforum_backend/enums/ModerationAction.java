@@ -113,6 +113,17 @@ public enum ModerationAction {
         this.requiredGroup = requiredGroup;
     }
 
+    public static ModerationAction fromString(String value){
+        if(value == null){
+            return null;
+        }
+        try {
+            return ModerationAction.valueOf(value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     public boolean isAllowedFor(ViewerContext viewerContext){
         //  Superadmins bypass all group checks
         if(viewerContext.isSuperAdmin()){

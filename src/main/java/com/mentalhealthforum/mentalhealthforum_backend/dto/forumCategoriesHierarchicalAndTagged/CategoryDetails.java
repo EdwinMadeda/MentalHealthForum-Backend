@@ -15,6 +15,29 @@ public class CategoryDetails {
     private String description;
     private String colorTheme;
     private ContentWarningType contentWarningType;
+
+    // Derived flags
     private Boolean isParent;
     private Boolean isChild;
+
+    // Privacy marker
+    private Boolean canView;
+
+    // Optional: populated only in individual-item contexts
+    private CategoryDetails parentCategory;
+
+    public static CategoryDetails defaultCategory() {
+        return CategoryDetails.builder()
+                .id(null)
+                .slug(null)
+                .name(null)
+                .description(null)
+                .colorTheme(null)
+                .contentWarningType(null)
+                .isParent(null)
+                .isChild(null)
+                .canView(null)
+                .parentCategory(null)
+                .build();
+    }
 }
