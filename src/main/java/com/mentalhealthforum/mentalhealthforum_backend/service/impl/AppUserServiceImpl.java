@@ -4,9 +4,9 @@ import com.mentalhealthforum.mentalhealthforum_backend.config.KeycloakProperties
 import com.mentalhealthforum.mentalhealthforum_backend.dto.*;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.UserFilterDto;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.ProfileVisibilityRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.onboarding.OnboardingPolicy;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.KeycloakUserDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UpdateUserProfileRequest;
@@ -88,7 +88,7 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     @Override
-    public Mono<UserResponse> syncUserViaAdminClient(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext) {
+    public Mono<AppUserEntity> syncUserViaAdminClient(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext) {
         AppUserEntity userDetails = new AppUserEntity(
                 keycloakUserDto.userId(),
                 keycloakUserDto.email(),
@@ -144,8 +144,7 @@ public class AppUserServiceImpl implements AppUserService {
                                             })
                             ));
                 })
-                .flatMap(this::enrichWithPendingEmail)
-                .flatMap(appUser -> enrichSingleUserWithConnectionStatus(appUser, viewerContext));
+                .flatMap(this::enrichWithPendingEmail);
     }
 
     @Deprecated
@@ -197,6 +196,7 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     @Override
+    @Deprecated
     public Mono<UserResponse> getAppUserWithContext(String userId, ViewerContext viewerContext) {
         return appUserRepository.findAppUserByKeycloakId(userId)
                 .switchIfEmpty(Mono.error(new UserDoesNotExistException()))
@@ -211,7 +211,14 @@ public class AppUserServiceImpl implements AppUserService {
                     return Mono.just(appUser);
                 })
                 .flatMap(this::enrichWithPendingEmail)
-                .flatMap(appUser -> enrichSingleUserWithConnectionStatus(appUser, viewerContext));
+                .flatMap(appUser -> enrichSingleUserWithData(appUser, viewerContext));
+    }
+
+    @Override
+    public Mono<UserResponse> getAppUserWithContext(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext) {
+        return syncUserViaAdminClient(keycloakUserDto, viewerContext)
+                .flatMap(appUser -> enrichSingleUserWithData(appUser, viewerContext));
+
     }
 
     @Override
@@ -296,7 +303,7 @@ public class AppUserServiceImpl implements AppUserService {
 
                 })
                 .flatMap(this::enrichWithPendingEmail)
-                .flatMap(appUser -> enrichSingleUserWithConnectionStatus(appUser, viewerContext));
+                .flatMap(appUser -> enrichSingleUserWithData(appUser, viewerContext));
     }
 
     @Deprecated
@@ -371,19 +378,8 @@ public class AppUserServiceImpl implements AppUserService {
         }
 
         int offset = page * size;
-        UUID currentUserId = null;
-        boolean isAdmin = false;
-        boolean isModeratorOrAdmin = false;
 
-        if (viewerContext != null && viewerContext.getUserId() != null) {
-            try {
-                currentUserId = UUID.fromString(viewerContext.getUserId());
-                isAdmin = viewerContext.isAdmin();
-                isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-            } catch (IllegalArgumentException e) {
-                log.error("Failed to parse viewer keycloak UUID: {}", viewerContext.getUserId());
-            }
-        }
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
 
         String[] effectiveRoles = RealmRole.toRoleNames(roles);
         String[] effectiveGroups = GroupPath.toPaths(groups);
@@ -397,19 +393,16 @@ public class AppUserServiceImpl implements AppUserService {
 
         Flux<AppUserEntity> appUsersFlux = appUserRepository.findAppUsersPaginated(
                 isActive, effectiveRoles, effectiveGroups,
-                currentUserId, applyCurrentUserFirst,
-                isAdmin, isModeratorOrAdmin,
+                viewerId, applyCurrentUserFirst,
                 isConnected, effectiveSearch,
                 sortByField.getValue(), normalizedDirection,
                 size, offset);
 
         Mono<Long> totalCount = appUserRepository.countAppUsersWithFilters(
                 isActive, effectiveRoles, effectiveGroups,
-                currentUserId,
-                isAdmin, isModeratorOrAdmin,
+                viewerId,
                 isConnected, effectiveSearch);
 
-        UUID finalCurrentUserId = currentUserId;
         return Mono.zip(appUsersFlux.collectList(), totalCount)
                 .flatMap(tuple -> {
                     List<AppUserEntity> appUsers = tuple.getT1();
@@ -422,76 +415,109 @@ public class AppUserServiceImpl implements AppUserService {
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, total, filters));
                     }
 
-                    return enrichAppUsersWithConnectionStatus(appUsers, finalCurrentUserId, viewerContext)
-                            .map(content -> {
+                    return enrichAppUsersWithBatchData(appUsers, viewerContext)
+                            .map(enrichedUserData -> {
 
-                                FilterMetadata<UserFilterDto> filters = buildUserFilters(new EnrichedUserData(appUsers));
+                                FilterMetadata<UserFilterDto> filters = buildUserFilters(enrichedUserData);
 
-                                return new PaginatedResponse<>(content, page, size, total, filters);
+                                return new PaginatedResponse<>(enrichedUserData.responses, page, size, total, filters);
                             });
                 });
 
     }
 
-    private Mono<UserResponse> enrichSingleUserWithConnectionStatus(AppUserEntity targetUser, ViewerContext viewerContext) {
+    private Mono<UserResponse> enrichSingleUserWithData(AppUserEntity targetUser, ViewerContext viewerContext) {
+
         Mono<Boolean> connectionMono;
-        if (viewerContext == null || viewerContext.getUserId() == null) {
+
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+
+
+        UUID targetId = targetUser.getKeycloakId();
+        if (viewerId.equals(targetId)) {
             connectionMono = Mono.just(false);
         } else {
-            UUID viewerId = UUID.fromString(viewerContext.getUserId());
-            UUID targetId = targetUser.getKeycloakId();
-            if (viewerId.equals(targetId)) {
-                connectionMono = Mono.just(false);
-            } else {
-                connectionMono = userConnectRepository.areConnected(viewerId, targetId).defaultIfEmpty(false);
-            }
+            connectionMono = userConnectRepository.areConnected(viewerId, targetId).defaultIfEmpty(false);
         }
 
-        return connectionMono.map(isConnected -> {
+        Mono<Boolean> profileVisibilityMono = appUserRepository.isProfileVisible(
+                        targetId, viewerId, isAdmin, isModeratorOrAdmin
+                );
+
+        return Mono.zip(
+                connectionMono,
+                profileVisibilityMono
+        ).map(tuple -> {
+            Boolean isConnected = tuple.getT1();
+            Boolean isProfileVisible =  tuple.getT2();
+
             targetUser.setIsConnected(isConnected);
+            targetUser.setIsProfileVisible(isProfileVisible);
             return userResponseMapper.mapUserBasedOnContext(targetUser, viewerContext);
         });
     }
 
-    private Mono<List<UserResponse>> enrichAppUsersWithConnectionStatus(
+    private Mono<EnrichedUserData> enrichAppUsersWithBatchData(
             List<AppUserEntity> appUsers,
-            UUID currentUserId,
             ViewerContext viewerContext) {
 
-        if (currentUserId == null) {
-            return Mono.just(appUsers.stream()
-                    .map(appUser -> {
-                        appUser.setIsConnected(false);
-                        return userResponseMapper.mapUserBasedOnContext(appUser, viewerContext);
-                    })
-                    .collect(Collectors.toList()));
+        if(appUsers.isEmpty()){
+            return Mono.just(new EnrichedUserData(
+                    List.of(),
+                    List.of()
+            ));
         }
+        
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
 
-        List<UUID> userIds = appUsers.stream()
+        List<UUID> targetIds = appUsers.stream()
                 .map(AppUserEntity::getKeycloakId)
                 .toList();
 
-        return userConnectRepository.findConnectedUserIds(currentUserId, userIds)
-                .collectList()
-                .map(connectedIds -> {
-                    Set<UUID> connectedSet = new HashSet<>(connectedIds);
-                    return appUsers.stream()
-                            .map(appUser -> {
-                                appUser.setIsConnected(connectedSet.contains(appUser.getKeycloakId()));
-                                return userResponseMapper.mapUserBasedOnContext(appUser, viewerContext);
+        Mono<List<UUID>> connectionMono = targetIds.isEmpty()
+                ? Mono.just(List.of())
+                : userConnectRepository.findConnectedUserIds(viewerId, targetIds)
+                    .collectList()
+                  .defaultIfEmpty(List.of());
+
+        Mono<Map<UUID, Boolean>> profileVisibilityMono = targetIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository.checkProfileVisibilityBatch(
+                        targetIds, viewerId, isAdmin, isModeratorOrAdmin
+                    ).collectMap(ProfileVisibilityRecord::user_id, ProfileVisibilityRecord::visible);
+
+        return Mono.zip(connectionMono, profileVisibilityMono)
+                .map(tuple -> {
+                    Set<UUID> connectedSet = new HashSet<>(tuple.getT1());
+                    Map<UUID, Boolean> profileVisibilityMap = tuple.getT2();
+
+                    List<UserResponse> responses =  appUsers.stream()
+                            .map(targetUser -> {
+                                targetUser.setIsConnected(connectedSet.contains(targetUser.getKeycloakId()));
+                                targetUser.setIsProfileVisible(profileVisibilityMap.getOrDefault(targetUser.getKeycloakId(), null));
+
+                                return userResponseMapper.mapUserBasedOnContext(targetUser, viewerContext);
                             })
-                            .collect(Collectors.toList());
+                            .toList();
+
+                    return new EnrichedUserData(responses, appUsers);
+
                 });
+
     }
 
     private record EnrichedUserData(
-            List<AppUserEntity> records
+            List<UserResponse> responses,
+            List<AppUserEntity> appUsers
     ){}
 
     private FilterMetadata<UserFilterDto> buildUserFilters(EnrichedUserData data){
-
         // Build role options
-        Map<RealmRole, Long> roleCounts = data.records().stream()
+        Map<RealmRole, Long> roleCounts = data.appUsers().stream()
                 .flatMap(record -> record.getRoles().stream())
                 .map(RealmRole::fromRoleName)
                 .filter(Objects::nonNull)
@@ -504,13 +530,13 @@ public class AppUserServiceImpl implements AppUserService {
                 .map(role -> FilterOption.ofEnum(
                         role.getDisplayName(),
                         role.name(),
-                        roleCounts.getOrDefault(role, 0L)
-                ))
+                        role.getRoleDescription(),
+                        roleCounts.getOrDefault(role, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
         // Build group options
-        Map<GroupPath, Long> groupCounts = data.records().stream()
+        Map<GroupPath, Long> groupCounts = data.appUsers().stream()
                 .flatMap(record -> record.getGroups().stream())
                 .map(GroupPath::fromPath)
                 .filter(Objects::nonNull)
@@ -523,8 +549,8 @@ public class AppUserServiceImpl implements AppUserService {
                 .map(group -> FilterOption.ofEnum(
                         group.getDisplayName(),
                         group.name(),
-                        groupCounts.getOrDefault(group, 0L)
-                ))
+                        group.getDescription(),
+                        groupCounts.getOrDefault(group, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 

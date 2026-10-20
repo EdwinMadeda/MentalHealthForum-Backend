@@ -203,6 +203,9 @@ public class AppUserEntity implements PrivilegedUser, OnboardingProfileData, Use
     private Boolean isConnected = null;
 
     @Transient
+    private Boolean isProfileVisible = null;
+
+    @Transient
     private String pendingEmail;
 
     @Override
@@ -322,16 +325,16 @@ public class AppUserEntity implements PrivilegedUser, OnboardingProfileData, Use
 
     // -- ProfileVisibility getter/setter
     public ProfileVisibility getProfileVisibility(){
-        // Only force MEMBERS_ONLY if admin transparency is not enforced
-        if(!AppConstants.ENFORCE_ADMIN_TRANSPARENCY && this.isModeratorOrAdmin()){
+        // Only force MEMBERS_ONLY cos admin transparency is now enforced
+        if(this.isModeratorOrAdmin()){
             return ProfileVisibility.MEMBERS_ONLY;
         }
         return this.profileVisibility;
     }
 
     public void setProfileVisibility(ProfileVisibility profileVisibility){
-        // Only restrict if admin transparency is NOT enforced
-        if(!AppConstants.ENFORCE_ADMIN_TRANSPARENCY && this.isModeratorOrAdmin()){
+        // Only restrict cos admin transparency is now enforced
+        if(this.isModeratorOrAdmin()){
             this.profileVisibility = ProfileVisibility.MEMBERS_ONLY;
         }
         else {

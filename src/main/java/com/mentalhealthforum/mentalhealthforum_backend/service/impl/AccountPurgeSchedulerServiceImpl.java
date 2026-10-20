@@ -18,16 +18,13 @@ public class AccountPurgeSchedulerServiceImpl implements AccountPurgeSchedulerSe
 
     private final AppUserRepository appUserRepository;
     private final UserService userService;
-    private final NovuService novuService;
 
 
     public AccountPurgeSchedulerServiceImpl(
             AppUserRepository appUserRepository,
-            UserService userService,
-            NovuService novuService) {
+            UserService userService) {
         this.appUserRepository = appUserRepository;
         this.userService = userService;
-        this.novuService = novuService;
     }
 
     /**

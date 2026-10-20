@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.enums;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.GroupContext;
 import lombok.Getter;
 
@@ -19,28 +20,66 @@ import lombok.Getter;
 @Getter
 public enum UserAuditAction {
     // User lifecycle
-    CREATED("Created"),           // Admin created user
-    SYNCED("Synced"),           // User synced to app_users (pending → synced)
+    CREATED(
+            "Created",
+            "A new user invitation was generated, establishing a pending account record within the system."
+    ),
+    SYNCED(
+            "Synced",
+            "A pending user account was successfully synchronized and transitioned into an active community member profile."
+    ),
 
     // Group changes (synced users only)
-    PROMOTED("Promoted"),          // Moved to higher group
-    DEMOTED("Demoted"),          // Moved to lower group
+    PROMOTED(
+            "Promoted",
+            "The user's community group or privileges were elevated to a higher tier."
+    ),
+    DEMOTED(
+            "Demoted",
+            "The user's community group or privileges were moved to a lower tier."
+    ),
 
     // Group changes (pending users only)
-    GROUP_CHANGED("Group Changed"),     // Changed between pending groups (MEMBERS_NEW ↔ MODERATORS_PROFESSIONAL or correction whilst still pending)
+    GROUP_CHANGED(
+            "Group Changed",
+            "The user was reassigned between groups or membership tracks while still in a pending state."
+    ),
 
     // Account status
-    ENABLED("Enabled"),           // Account enabled
-    DISABLED("Disabled"),          // Account disabled
+    ENABLED(
+            "Enabled",
+            "The user account status was enabled, fully restoring their access to the platform."
+    ),
+    DISABLED(
+            "Disabled",
+            "The user account status was disabled, temporarily restricting their access to the platform."
+    ),
 
     // Invitation lifecycle
-    INVITE_REISSUED("Invitation Reissued"),   // Invitation reissued
-    INVITE_REVOKED("Invitation Revoked");    // Invitation revoked
+    INVITE_REISSUED(
+            "Invitation Reissued",
+            "A fresh invitation link and email were re-sent to the recipient."
+    ),
+    INVITE_REVOKED(
+            "Invitation Revoked",
+            "An active invitation was cancelled and invalidated before it could be accepted."
+    );
 
     private  final String displayName;
+    private  final String description;
 
-    UserAuditAction(String displayName) {
+    UserAuditAction(String displayName, String description) {
         this.displayName = displayName;
+        this.description = description;
+    }
+
+    // Reusable self-mapping method for uniform DTO responses & filters
+    public EnumDetailResponse toDetail(){
+        return EnumDetailResponse.builder()
+                .name(this.name())
+                .displayName(this.displayName)
+                .description(this.description)
+                .build();
     }
 
     /**

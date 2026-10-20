@@ -19,14 +19,14 @@ public interface FocusCategoryRepository extends R2dbcRepository<FocusCategoryEn
             SELECT 1
             FROM focus_categories fc
             INNER JOIN forum_categories c ON fc.category_id = c.id
-            WHERE fc.user_id = :userId
+            WHERE fc.user_id = :viewerId
                 AND fc.category_id = :categoryId
-                AND category_is_visible(c.id, :userId, :isAdmin, :isModeratorOrAdmin, :isVerified)
+                AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
         )
     """)
     Mono<Boolean> existsVisibleByUserIdAndCategoryId(
-            @Param("userId") UUID userId,
             @Param("categoryId") UUID categoryId,
+            @Param("viewerId") UUID viewerId,
             @Param("isAdmin") boolean isAdmin,
             @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
             @Param("isVerified") boolean isVerified
@@ -65,8 +65,6 @@ public interface FocusCategoryRepository extends R2dbcRepository<FocusCategoryEn
                 OR public.unaccent_immutable(c.description) % public.unaccent_immutable(:search)
             )
     
-        -- Category visibility
-        AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
     
             AND (:notificationEnabled IS NULL OR fc.notification_enabled = :notificationEnabled)
         ORDER BY
@@ -93,9 +91,6 @@ public interface FocusCategoryRepository extends R2dbcRepository<FocusCategoryEn
     """)
     Flux<FocusCategoryEntity>findPaginatedByUserId(
         @Param("viewerId") UUID viewerId,
-        @Param("isAdmin") boolean isAdmin,
-        @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-        @Param("isVerified") boolean isVerified,
         @Param("notificationEnabled") Boolean notificationEnabled,
         @Param("search") String search,
         @Param("sortBy") String sortBy,
@@ -118,17 +113,11 @@ public interface FocusCategoryRepository extends R2dbcRepository<FocusCategoryEn
                 OR public.unaccent_immutable(c.name) % public.unaccent_immutable(:search)
                 OR public.unaccent_immutable(c.description) % public.unaccent_immutable(:search)
             )
-
-            -- Category visibility
-            AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
   
             AND (:notificationEnabled IS NULL OR fc.notification_enabled = :notificationEnabled)
     """)
-    Mono<Long> countByUserIdWithFilters(
+    Mono<Long> countPaginatedByUserIdWithFilters(
             @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("notificationEnabled") Boolean notificationEnabled,
             @Param("search") String search
     );

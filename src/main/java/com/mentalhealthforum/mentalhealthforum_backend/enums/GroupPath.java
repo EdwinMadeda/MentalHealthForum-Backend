@@ -1,5 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.enums;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.GroupPathDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.service.PrivilegedUser;
 import lombok.Getter;
 
@@ -45,30 +47,81 @@ import java.util.*;
 @Getter
 public enum GroupPath {
     // Root Groups
-    MEMBERS("/members", "General members"),
-    MODERATORS("/moderators", "Content moderators"),
-    ADMINISTRATORS("/administrators", "Administrators"),
-    SUPER_ADMINISTRATORS("/super_administrators", "Super Administrators"),
+    MEMBERS(
+            "/members",
+            "General members",
+            "Standard community members with access to core public forums and discussions."
+    ),
+    MODERATORS(
+            "/moderators",
+            "Content moderators",
+            "Trusted individuals responsible for reviewing flags, managing reports, and maintaining community guidelines."
+    ),
+    ADMINISTRATORS(
+            "/administrators",
+            "Administrators",
+            "System administrators with full configuration and user-management privileges."),
+    SUPER_ADMINISTRATORS(
+            "/super_administrators",
+            "Super Administrators",
+            "Highest-level system owners with unrestricted access to all platform settings, features, and administrative controls."
+    ),
 
     // Subgroups - Members
-    MEMBERS_NEW("/members/new", "New members"),
-    MEMBERS_ACTIVE("/members/active", "Active members"),
-    MEMBERS_TRUSTED("/members/trusted", "Trusted members"),
+    MEMBERS_NEW(
+            "/members/new",
+            "New members",
+            "Recently joined members undergoing their initial orientation period."
+    ),
+    MEMBERS_ACTIVE(
+            "/members/active",
+            "Active members",
+            "Regular contributors who frequently engage with community discussions."
+    ),
+    MEMBERS_TRUSTED(
+            "/members/trusted",
+            "Trusted members",
+            "Long-standing members with a proven history of positive contributions."
+    ),
 
     // Subgroups - Moderators
-    MODERATORS_PEER("/moderators/peer", "Peer moderators"),
-    MODERATORS_PROFESSIONAL("/moderators/professional", "Professional moderators");
+    MODERATORS_PEER(
+            "/moderators/peer",
+            "Peer moderators",
+            "Community members chosen to help guide discussions and support peers."
+    ),
+    MODERATORS_PROFESSIONAL(
+            "/moderators/professional",
+            "Professional moderators",
+            "Trained professionals overseeing specialized mental health channels."
+    );
 
     private final String path;
+    private final String displayName;
     private final String description;
 
-    GroupPath(String path, String description){
+    GroupPath(String path, String displayName, String description){
         this.path = path;
+        this.displayName = displayName;
         this.description = description;
     }
 
-    public String getDisplayName(){
-        return this.description;
+    // Reusable self-mapping method
+    public EnumDetailResponse toDetail() {
+        return EnumDetailResponse.builder()
+                .name(this.name())
+                .displayName(this.displayName)
+                .description(this.description)
+                .build();
+    }
+
+    private GroupPathDetailResponse toDetailedResponse() {
+        return GroupPathDetailResponse.builder()
+                .name(this.name())
+                .displayName(this.displayName)
+                .description(this.description)
+                .path(this.path)
+                .build();
     }
 
     public static String getFriendlyName(String groupPath){

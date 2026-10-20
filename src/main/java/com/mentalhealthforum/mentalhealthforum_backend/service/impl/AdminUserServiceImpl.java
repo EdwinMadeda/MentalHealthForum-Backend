@@ -548,7 +548,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                                     }
                             )
                             .flatMap(keycloakUserDto ->
-                                    appUserService.syncUserViaAdminClient(keycloakUserDto, viewerContext)
+                                    appUserService.getAppUserWithContext(keycloakUserDto, viewerContext)
                                             .flatMap(userResponse ->
                                                     getAvailableGroups(GroupContext.SYNCED, userResponse.getUserId().toString(), viewerContext)
                                                             .flatMap(availableGroups ->
@@ -654,7 +654,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                     String currentGroupPath = adminManager.getUserPrimaryGroupPath(userRep.getId());
                     GroupPath currentGroup = GroupPath.fromPath(currentGroupPath);
 
-                    return appUserService.syncUserViaAdminClient(keycloakUserDtoMapper.mapToKeycloakUserDto(userRep), viewerContext)
+                    return appUserService.getAppUserWithContext(keycloakUserDtoMapper.mapToKeycloakUserDto(userRep), viewerContext)
                             .flatMap(userResponse ->
                                  getAvailableGroups(GroupContext.SYNCED, userId, viewerContext)
                                         .flatMap(availableGroups ->

@@ -23,7 +23,7 @@ public class BookmarkResponse {
 
     // References (nested)
     private ThreadDetails thread;
-    private UserDetails threadCreator;
     private CategoryDetails category;
 
+    private Boolean canView;
 }

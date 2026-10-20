@@ -1,7 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.repository;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.ThreadCountRecord;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.model.ThreadEntity;
 import org.springframework.data.r2dbc.repository.Query;
@@ -45,9 +44,7 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
                     OR public.unaccent_immutable(t.title) % public.unaccent_immutable(:search)
             )
         
-            -- Category visibility
             AND c.is_active = TRUE
-            AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
         
             -- Bookmark filter using EXISTS
             AND (:isBookmarked IS NULL OR
@@ -111,9 +108,6 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
         """)
     Flux<ThreadEntity> findAllPaginated(
             @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("categoryId") UUID categoryId,
             @Param("creatorId") UUID creatorId,
             @Param("threadType") String threadType,
@@ -151,9 +145,7 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
                 OR public.unaccent_immutable(t.title) % public.unaccent_immutable(:search)
             )
         
-            -- Category visibility
             AND c.is_active = TRUE
-            AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
         
             -- Bookmark filter using EXISTS
             AND (:isBookmarked IS NULL OR
@@ -188,9 +180,6 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
         """)
     Mono<Long> countAllPaginated(
             @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("categoryId") UUID categoryId,
             @Param("creatorId") UUID creatorId,
             @Param("threadType") String threadType,
@@ -358,11 +347,8 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
     );
 
     /**
-     * Batch fetch threads by IDs.
-     * Used for building filter options in reports.
+     * Methods for enriching responses
      */
-    @Query("SELECT * FROM forum_threads WHERE id IN (:ids)")
-    Flux<ThreadEntity> findThreadsByIds(@Param("ids") List<UUID> ids);
 
     @Query("""
         SELECT t.id as thread_id,
@@ -378,9 +364,21 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
                t.is_deleted,
                t.category_id,
                t.creator_id,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
+
+                 -- Creator (for the thread)
+               u.id AS creator_id,
+               u.first_name AS creator_first_name,
+               u.last_name AS creator_last_name,
+               u.username AS creator_username,
+               u.display_name AS creator_display_name,
+               u.avatar_url AS creator_avatar_url,
+               u.last_active_at AS creator_last_active_at,
+               profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS creator_is_visible
+ 
         FROM forum_threads t
         INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users u ON t.creator_id = u.keycloak_id
         WHERE t.id = :threadId
     """)
     Mono<ThreadProjection> findThreadProjectionById(
@@ -405,9 +403,21 @@ public interface ThreadRepository extends R2dbcRepository<ThreadEntity, UUID> {
                t.is_deleted,
                t.category_id,
                t.creator_id,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
+    
+                   -- Creator (for the thread)
+               u.id AS creator_id,
+               u.first_name AS creator_first_name,
+               u.last_name AS creator_last_name,
+               u.username AS creator_username,
+               u.display_name AS creator_display_name,
+               u.avatar_url AS creator_avatar_url,
+               u.last_active_at AS creator_last_active_at,
+               profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS creator_is_visible
+    
         FROM forum_threads t
         INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users u ON t.creator_id = u.keycloak_id
         WHERE t.id IN (:threadIds)
     """)
     Flux<ThreadProjection> findThreadProjectionsByIds(

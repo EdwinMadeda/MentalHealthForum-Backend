@@ -2,4 +2,4 @@ package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdenti
 
 import java.util.UUID;
 
-public record ProfileVisibilityRecord(UUID userId, boolean visible) {}
+public record ProfileVisibilityRecord(UUID user_id, boolean visible) {}

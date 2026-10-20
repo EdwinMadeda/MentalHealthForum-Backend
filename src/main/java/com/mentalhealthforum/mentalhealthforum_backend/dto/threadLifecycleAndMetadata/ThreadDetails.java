@@ -1,5 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ContentWarningType;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ThreadType;
@@ -15,8 +17,9 @@ public class ThreadDetails {
     // Thread core info
     private UUID id;
     private String title;
-    private ThreadType threadType;
-    private ThreadStatus threadStatus;
+    private UserDetails creator;
+    private EnumDetailResponse threadType;
+    private EnumDetailResponse threadStatus;
 
     // Quick context (most valuable for users)
     private Integer postCount;
@@ -24,7 +27,7 @@ public class ThreadDetails {
     private Instant lastActivityAt;
 
     // Content warnings
-    private ContentWarningType contentWarningType;
+    private EnumDetailResponse contentWarningType;
 
     // Thread flags
     private Boolean isSticky;
@@ -40,6 +43,7 @@ public class ThreadDetails {
         return ThreadDetails.builder()
                 .id(null)
                 .title(null)
+                .creator(null)
                 .threadType(null)
                 .threadStatus(null)
                 .postCount(null)

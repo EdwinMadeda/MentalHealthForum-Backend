@@ -8,7 +8,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.BookmarkedT
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.BookmarkFilterDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
@@ -138,10 +137,10 @@ public class BookmarkServiceImpl implements BookmarkService {
                 .collectList()
                 .zipWith(bookmarkRepository.countBookmarksWithFilters(
                         viewerId,
-                        isAdmin, isModeratorOrAdmin, isVerified,
                         categoryId, creatorId,
                         effectiveThreadType,
-                        effectiveThreadStatus, hasContentWarning, effectiveSearch))
+                        effectiveThreadStatus, hasContentWarning,
+                        effectiveSearch))
                 .flatMap(tuple -> {
                     List<BookmarkedThreadRecord> records = tuple.getT1();
                     long totalCount = tuple.getT2();
@@ -255,30 +254,27 @@ public class BookmarkServiceImpl implements BookmarkService {
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
         boolean isVerified = viewerContext.isVerified();
 
-        return Mono.zip(
+       Mono<CategoryProjection>  categoryMono = categoryRepository.findCategoryProjectionById(
+                record.category_id(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
+        ).defaultIfEmpty(CategoryProjection.EMPTY);
 
-                appUserRepository.findUserProjectionByKeycloakId(
-                        record.creator_id(), viewerId, isAdmin, isModeratorOrAdmin
-                ).defaultIfEmpty(UserProjection.EMPTY),
+       return categoryMono.map(category -> {
 
-                categoryRepository.findCategoryProjectionById(
-                        record.category_id(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
-                ).defaultIfEmpty(CategoryProjection.EMPTY)
+            CategoryDetails categoryDetails = category.id() != null
+                    ? record.is_category_visible()
+                      ? category.toCategoryDetailsWithParent()
+                      : category.toRestrictedCategoryDetails()
+                    : CategoryDetails.defaultCategory();
 
-                ).map(tuple -> {
-                     UserProjection creator = tuple.getT1();
-                     CategoryProjection category = tuple.getT2();
+            ThreadDetails threadDetails = record.is_category_visible()
+                    ? record.toThreadProjection().toThreadDetails(viewerContext)
+                    : record.toThreadProjection().toRestrictedThreadDetails();
 
+            return mapResponseWithData(record, threadDetails, categoryDetails);
+        });
 
-                     UserDetails creatorDetails = creator.keycloak_id() != null ? creator.toUserDetails() : UserDetails.defaultUser();
-
-                     CategoryDetails categoryDetails = category.id() != null ? category.toCategoryDetailsWithParent() : CategoryDetails.defaultCategory();
-
-                     ThreadDetails threadDetails = record.toThreadProjection().toThreadDetails();
-
-                     return mapResponseWithData(record, threadDetails, creatorDetails, categoryDetails);
-                });
     }
+
     /**
      * Enriches a list of bookmarked thread records with creator details using batch fetching.
      * Uses batch fetching to avoid N+1 queries.
@@ -291,7 +287,6 @@ public class BookmarkServiceImpl implements BookmarkService {
             return Mono.just(new EnrichedBookmarkData(
                     List.of(),
                     List.of(),
-                    Map.of(),
                     Map.of()
             ));
         }
@@ -301,13 +296,6 @@ public class BookmarkServiceImpl implements BookmarkService {
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
         boolean isVerified = viewerContext.isVerified();
 
-        // Extract unique creator IDs
-        List<UUID> creatorIds = records.stream()
-                .map(BookmarkedThreadRecord::creator_id)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
         // Extract unique category IDs
         List<UUID> categoryIds = records.stream()
                 .map(BookmarkedThreadRecord::category_id)
@@ -315,54 +303,39 @@ public class BookmarkServiceImpl implements BookmarkService {
                 .distinct()
                 .toList();
 
-
-        // Batch fetch all creators
-        Mono<Map<UUID, UserProjection>> creatorsMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(
-                        creatorIds, viewerId, isAdmin, isModeratorOrAdmin
-                )
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
-
         // Batch fetch all categories
-        Mono<Map<UUID, CategoryProjection>> categoriesMap = categoryRepository
-                .findCategoryProjectionsByIds(
-                        categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
-                )
-                .collectMap(CategoryProjection::id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, CategoryProjection>> categoriesMap = categoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : categoryRepository
+                    .findCategoryProjectionsByIds(
+                            categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                    )
+                    .collectMap(CategoryProjection::id);
 
-        return Mono.zip(
-                creatorsMap,
-                categoriesMap
-        ).map(tuple -> {
-            Map<UUID, UserProjection> creators = tuple.getT1();
-            Map<UUID, CategoryProjection> categories = tuple.getT2();
-
+        return categoriesMap.map(categories -> {
 
             List<BookmarkResponse> responses = records.stream()
                     .map(record -> {
 
-                        UserProjection creator = creators.getOrDefault(record.creator_id(), null);
-
                         CategoryProjection category = categories.getOrDefault(record.category_id(), null);
 
+                        CategoryDetails categoryDetails = category != null
+                                ? record.is_category_visible()
+                                  ? category.toMinimalCategoryDetails()
+                                  : category.toRestrictedCategoryDetails()
+                                : CategoryDetails.defaultCategory();
 
+                        ThreadDetails threadDetails = record.is_category_visible()
+                                ? record.toThreadProjection().toMinimalThreadDetails(viewerContext)
+                                : record.toThreadProjection().toRestrictedThreadDetails();
 
-                        UserDetails creatorDetails =  creator != null ? creator.toMinimalUserDetails() : UserDetails.defaultUser();
-
-                        CategoryDetails categoryDetails = category != null ? category.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
-
-                        ThreadDetails threadDetails = record.toThreadProjection().toMinimalThreadDetails();
-
-                        return mapResponseWithData(record, threadDetails, creatorDetails, categoryDetails);
+                        return mapResponseWithData(record, threadDetails, categoryDetails);
                     })
                     .toList();
 
             return new EnrichedBookmarkData(
                     responses,
                     records,
-                    creators,
                     categories
             );
         });
@@ -372,10 +345,8 @@ public class BookmarkServiceImpl implements BookmarkService {
     private BookmarkResponse mapResponseWithData(
         BookmarkedThreadRecord record,
         ThreadDetails threadDetails,
-        UserDetails creatorDetails,
         CategoryDetails categoryDetails
     ){
-
         return BookmarkResponse.builder()
                 // Bookmark metadata
                 .id(record.bookmark_id())
@@ -383,30 +354,43 @@ public class BookmarkServiceImpl implements BookmarkService {
                 .bookmarkedAt(record.bookmarked_at())
                 // References (nested)
                 .thread(threadDetails)
-                .threadCreator(creatorDetails)
                 .category(categoryDetails)
+                .canView(record.is_category_visible())
                 .build();
     }
 
     private record EnrichedBookmarkData(
             List<BookmarkResponse> responses,
             List<BookmarkedThreadRecord> records,
-            Map<UUID, UserProjection> creators,
             Map<UUID, CategoryProjection> categories
     ) {}
 
     private FilterMetadata<BookmarkFilterDto> buildBookmarkFilters(EnrichedBookmarkData data){
+        // Restrict filter building strictly to visible records
+        // Prevents data leakage and inflated counts
+        List<BookmarkedThreadRecord> visibleRecords = data.records.stream()
+                .filter(record -> Boolean.TRUE.equals(record.is_category_visible()))
+                .toList();
+
         // Build creator options
-        Map<UUID, Long> creatorCounts = data.records.stream()
+        Map<UUID, Long> creatorCounts = visibleRecords.stream()
                 .collect(Collectors.groupingBy(
                         BookmarkedThreadRecord::creator_id,
                         Collectors.counting()
                 ));
 
-        List<FilterOption> creatorOptions = data.creators().entrySet().stream()
-                .map(entry -> {
-                    UUID creatorId = entry.getKey();
-                    UserDetails creator = entry.getValue().toUserDetails();
+        // Get a unique map of creator ID to a representative record
+        Map<UUID, BookmarkedThreadRecord> uniqueCreators = visibleRecords.stream()
+                .collect(Collectors.toMap(
+                        BookmarkedThreadRecord::creator_id,
+                        Function.identity(),
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> creatorOptions = uniqueCreators.values().stream()
+                .map(record -> {
+                    UUID creatorId = record.creator_id();
+                    UserDetails creator = record.toThreadProjection().toThreadDetails(null).getCreator();
                     long count = creatorCounts.getOrDefault(creatorId, 0L);
                     return  FilterOption.ofUser(
                             creatorId,
@@ -418,9 +402,11 @@ public class BookmarkServiceImpl implements BookmarkService {
                 })
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
+        
 
         // Build category options
-        Map<UUID, Long> categoryCounts = data.records.stream()
+        Map<UUID, Long> categoryCounts = visibleRecords.stream()
+                //.filter(record -> record.creator_id() != null)
                 .collect(Collectors.groupingBy(
                         BookmarkedThreadRecord::category_id,
                         Collectors.counting()
@@ -438,11 +424,12 @@ public class BookmarkServiceImpl implements BookmarkService {
                             count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
         // Build thread type options
-        Map<ThreadType, Long> threadTypeCounts = data.records.stream()
+        Map<ThreadType, Long> threadTypeCounts = visibleRecords.stream()
                 .map(record -> ThreadType.fromString(record.thread_type()))
                 .filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(
@@ -454,14 +441,14 @@ public class BookmarkServiceImpl implements BookmarkService {
                 .map(threadType -> FilterOption.ofEnum(
                         threadType.getDisplayName(),
                         threadType.name(),
-                        threadTypeCounts.getOrDefault(threadType, 0L)
-                ))
+                        threadType.getDescription(),
+                        threadTypeCounts.getOrDefault(threadType, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
 
         // Build thread status options
-        Map<ThreadStatus, Long> threadStatusCounts = data.records.stream()
+        Map<ThreadStatus, Long> threadStatusCounts = visibleRecords.stream()
                 .map(record -> ThreadStatus.fromString(record.thread_status()))
                 .filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(
@@ -473,8 +460,8 @@ public class BookmarkServiceImpl implements BookmarkService {
                 .map(threadStatus -> FilterOption.ofEnum(
                         threadStatus.getDisplayName(),
                         threadStatus.name(),
-                        threadStatusCounts.getOrDefault(threadStatus, 0L)
-                ))
+                        threadStatus.getDescription(),
+                        threadStatusCounts.getOrDefault(threadStatus, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 

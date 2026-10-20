@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.discovery;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ConnectionStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ConnectionType;
@@ -15,17 +16,17 @@ public class UserConnectResponse {
 
     // Connection metadata
     private UUID id;
-    private ConnectionStatus connectionStatus;
+    private EnumDetailResponse connectionStatus;
     private Boolean notificationEnabled;
     private Instant createdAt;
 
-    // Initiator (who sent the request)
-    private UserDetails initiatedBy;
+    // --- THE MAIN HIGHLIGHT ---
+    private UserDetails otherUser;
 
-    // Recipient (who received the request)
-    private UserDetails recipient;
+    // --- UNDERLYING PARTICIPANTS (Metadata) ---
+    private ConnectionParticipants participants;
 
     // Viewer perspective
-    private ConnectionType connectionType;
+    private EnumDetailResponse connectionType;
 
 }

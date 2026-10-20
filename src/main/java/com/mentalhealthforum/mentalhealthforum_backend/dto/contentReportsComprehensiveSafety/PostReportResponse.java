@@ -1,5 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.*;
@@ -13,16 +15,16 @@ import java.util.UUID;
 public class PostReportResponse implements ReportResponse {
     // Common report fields
     private UUID id;
-    private ReportTargetType targetType;
-    private ReportCategory reportCategory;
-    private Severity severity;
+    private EnumDetailResponse targetType;
+    private EnumDetailResponse reportCategory;
+    private EnumDetailResponse severity;
     private String reason;
     private String details;
-    private ReportStatus status;
+    private EnumDetailResponse status;
     private String resolutionNotes;
-    private ModerationAction actionTaken;
+    private EnumDetailResponse actionTaken;
     private String actionTakenDetails;
-    private DismissalReason dismissalReason;
+    private EnumDetailResponse dismissalReason;
     private Instant reportedAt;
     private Instant lastModifiedAt;
     private Boolean isAnonymous;
@@ -31,8 +33,7 @@ public class PostReportResponse implements ReportResponse {
     private UserDetails reporter;
 
     // Post-specific fields (REQUIRED)
-    private UUID postId;
-    private String postContent;
+    private PostDetails post;
 
     // Thread context (optional - may be null if thread deleted)
     private ThreadDetails thread;

@@ -1,7 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.filters;
 
 import com.mentalhealthforum.mentalhealthforum_backend.enums.FilterOptionKind;
-import lombok.Builder;
 import lombok.Data;
 
 import java.util.UUID;
@@ -11,15 +10,17 @@ public class FilterOption {
     private UUID id;
     private String label;
     private String value;
+    private String description;
     private String avatarUrl;
     private String initials;
     private Long count;
     private FilterOptionKind kind;
 
-    private FilterOption(UUID id, String label, String value, String avatarUrl, String initials, Long count, FilterOptionKind kind){
+    private FilterOption(UUID id, String label, String value, String description, String avatarUrl, String initials, Long count, FilterOptionKind kind){
         this.id = id;
         this.label = label;
         this.value = value;
+        this.description = description;
         this.avatarUrl = avatarUrl;
         this.initials = initials;
         this.count = count;
@@ -30,8 +31,8 @@ public class FilterOption {
      * For enum-backed filter dimensions (stages, roles, groups, actions, etc).
      * kind = ENUM, no id / avatar / initials — stripped by NON_NULL.
      */
-    public static FilterOption ofEnum(String label, String value, Long count){
-        return new FilterOption(null, label, value, null, null, count, FilterOptionKind.ENUM);
+    public static FilterOption ofEnum(String label, String value, String description, Long count){
+        return new FilterOption(null, label, value, description, null, null, count, FilterOptionKind.ENUM);
     }
 
     /**
@@ -39,7 +40,7 @@ public class FilterOption {
      * kind = USER, value derived from id so the wire shape stays uniform.
      */
     public static FilterOption ofUser(UUID id, String label, String avatarUrl, String initials, Long count){
-        return new FilterOption(id, label, id != null? id.toString(): null, avatarUrl, initials , count, FilterOptionKind.USER);
+        return new FilterOption(id, label, id != null? id.toString(): null, null, avatarUrl, initials , count, FilterOptionKind.USER);
     }
 
     /**
@@ -48,7 +49,7 @@ public class FilterOption {
      * kind = ENTITY, value passed in explicitly (may equal id.toString() or be a distinct identifier).
      */
     public static FilterOption ofEntity(UUID id, String label, String value, Long count){
-        return new FilterOption(id, label, value, null, null, count, FilterOptionKind.ENTITY);
+        return new FilterOption(id, label, value, null, null, null, count, FilterOptionKind.ENTITY);
     }
 
 }

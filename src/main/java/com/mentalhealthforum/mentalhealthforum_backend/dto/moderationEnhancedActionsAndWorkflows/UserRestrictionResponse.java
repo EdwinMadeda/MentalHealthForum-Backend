@@ -1,7 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.moderationEnhancedActionsAndWorkflows;
 
 import com.mentalhealthforum.mentalhealthforum_backend.enums.RestrictionType;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.WarningType;
+
 import lombok.Builder;
 import lombok.Data;
 

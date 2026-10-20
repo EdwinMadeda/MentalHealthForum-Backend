@@ -27,9 +27,17 @@ public record WatchThreadRecord(
     Boolean is_deleted,
 
     UUID category_id,
-    UUID creator_id,
+    Boolean is_category_visible,
 
-    Boolean can_view
+    // Creator fields
+    UUID creator_id,
+    String creator_first_name,
+    String creator_last_name,
+    String creator_username,
+    String creator_display_name,
+    String creator_avatar_url,
+    Instant creator_last_active_at,
+    Boolean creator_is_visible
 
 ) {
     public ThreadProjection toThreadProjection() {
@@ -45,9 +53,18 @@ public record WatchThreadRecord(
                 is_sticky,
                 is_featured,
                 is_deleted,
+
                 category_id,
+                is_category_visible,
+
                 creator_id,
-                can_view
+                creator_first_name,
+                creator_last_name,
+                creator_username,
+                creator_display_name,
+                creator_avatar_url,
+                creator_last_active_at,
+                creator_is_visible
         );
     }
 

@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.PostType;
@@ -16,7 +17,7 @@ public record PostProjection(
         Boolean is_anonymous,
         String anonymous_identifier,
         Instant created_at,
-        Boolean can_view,
+        Boolean is_category_visible,
 
         // Author fields
         UUID author_id,
@@ -30,8 +31,8 @@ public record PostProjection(
 
 ) {
 
-    public PostDetails toPostDetails(){
-        if(!Boolean.TRUE.equals(can_view)){
+    public PostDetails toPostDetails(ViewerContext viewerContext){
+        if(!Boolean.TRUE.equals(is_category_visible)){
             return toRestrictedPostDetails();
         }
 
@@ -39,7 +40,7 @@ public record PostProjection(
                 .id(post_id)
                 .content(content)
                 .postType(PostType.fromString(post_type))
-                .author(authorDetails())
+                .author(authorDetails(viewerContext))
                 .isDeleted(is_deleted)
                 .isAnonymous(is_anonymous)
                 .createdAt(created_at)
@@ -48,7 +49,7 @@ public record PostProjection(
     }
 
     public PostDetails toMinimalPostDetails(){
-        if(!Boolean.TRUE.equals(can_view)){
+        if(!Boolean.TRUE.equals(is_category_visible)){
             return toRestrictedPostDetails();
         }
 
@@ -79,7 +80,7 @@ public record PostProjection(
                 .build();
     }
 
-    private UserDetails authorDetails() {
+    private UserDetails authorDetails(ViewerContext viewerContext) {
         return  new UserProjection(
                 author_id,
                 author_first_name,
@@ -89,7 +90,7 @@ public record PostProjection(
                 author_avatar_url,
                 author_last_active_at,
                 author_is_visible
-        ).toAnonymousUserDetails(is_anonymous, anonymous_identifier);
+        ).toAnonymousUserDetails(is_anonymous, anonymous_identifier, viewerContext);
     }
 
 }

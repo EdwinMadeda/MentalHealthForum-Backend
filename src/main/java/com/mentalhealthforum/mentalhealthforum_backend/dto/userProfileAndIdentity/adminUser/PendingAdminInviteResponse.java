@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.OnboardingStage;
@@ -7,6 +8,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -24,7 +26,8 @@ public class PendingAdminInviteResponse {
     private String lastName;
     private String email;
 
-    private GroupPath[] groups;
+    // Rich group details including paths and descriptions
+    private List<EnumDetailResponse> groups;
 
     // Status and Audit Fields
     private boolean isEnabled;
@@ -36,7 +39,8 @@ public class PendingAdminInviteResponse {
     private Instant dateCreated;
     private Instant updatedAt;
 
-    private OnboardingStage currentStage;
+    // Rich onboarding stage details including tooltips
+    private EnumDetailResponse currentStage;
 
     // Expiry fields
     private Instant expiresAt;

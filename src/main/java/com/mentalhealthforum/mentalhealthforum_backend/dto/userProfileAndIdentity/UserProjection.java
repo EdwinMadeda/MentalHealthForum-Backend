@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.service.AnonymousNameGenerator;
 import com.mentalhealthforum.mentalhealthforum_backend.service.UserDisplayComputable;
@@ -18,10 +19,10 @@ public record UserProjection (
     Boolean is_visible
 ) implements UserDisplayComputable {
 
-    public UserDetails toUserDetails() {
+    public UserDetails toUserDetails(ViewerContext viewerContext) {
 
         if(!Boolean.TRUE.equals(is_visible)){
-            return toRestrictedUserDetails();
+            return toRestrictedUserDetails(viewerContext);
         }
 
         return UserDetails.builder()
@@ -30,13 +31,14 @@ public record UserProjection (
                 .avatarUrl(avatar_url)
                 .initials(getInitials())
                 .lastActiveAt(last_active_at)
-                .isVisible(is_visible)
+                .isSelf(isSelf(viewerContext))
+                .profileVisible(is_visible)
                 .build();
     }
 
-    public UserDetails toMinimalUserDetails() {
+    public UserDetails toMinimalUserDetails(ViewerContext viewerContext) {
         if(!Boolean.TRUE.equals(is_visible)){
-            return toRestrictedUserDetails();
+            return toRestrictedUserDetails(viewerContext);
         }
 
         return UserDetails.builder()
@@ -44,52 +46,70 @@ public record UserProjection (
                 .displayName(getPublicIdentifier())
                 .avatarUrl(avatar_url)
                 .initials(getInitials())
-                .isVisible(is_visible)
+                .isSelf(isSelf(viewerContext))
+                .profileVisible(is_visible)
                 .build();
     }
 
-    private UserDetails toRestrictedUserDetails() {
+    private UserDetails toRestrictedUserDetails(ViewerContext viewerContext) {
         return UserDetails.builder()
                 .userId(keycloak_id)
                 .displayName(getPublicIdentifier())
                 .initials(getInitials())
-                .isVisible(is_visible)
+                .isSelf(isSelf(viewerContext))
+                .profileVisible(is_visible)
                 .build();
     }
 
-    public UserDetails toAnonymousUserDetails(Boolean isAnonymous, String anonymousIdentifier){
+    public UserDetails toAnonymousUserDetails(Boolean isAnonymous, String anonymousIdentifier, ViewerContext viewerContext){
 
         if(Boolean.TRUE.equals(isAnonymous)){
             return UserDetails.builder()
-                    .userId(keycloak_id)
+                    .userId(canViewAnonymous(viewerContext) ? keycloak_id : null)
                     .displayName(anonymousIdentifier)
                     .initials(AnonymousNameGenerator.deriveAnonymousInitials(anonymousIdentifier))
-                    .isVisible(is_visible)
+                    .isSelf(isSelf(viewerContext))
+                    .profileVisible(is_visible)
                     .build();
         }
 
-        return toUserDetails();
+        return toUserDetails(viewerContext);
 
     }
 
-    public UserDetails toAnonymousMinimalUserDetails(Boolean isAnonymous, String anonymousIdentifier){
+    public UserDetails toAnonymousMinimalUserDetails(Boolean isAnonymous, String anonymousIdentifier, ViewerContext viewerContext){
 
         if(Boolean.TRUE.equals(isAnonymous)){
             return UserDetails.builder()
-                    .userId(keycloak_id)
+                    .userId(canViewAnonymous(viewerContext) ? keycloak_id : null)
                     .displayName(anonymousIdentifier)
                     .initials(AnonymousNameGenerator.deriveAnonymousInitials(anonymousIdentifier))
-                    .isVisible(is_visible)
+                    .isSelf(isSelf(viewerContext))
+                    .profileVisible(is_visible)
                     .build();
         }
 
-        return toMinimalUserDetails();
+        return toMinimalUserDetails(viewerContext);
 
     }
 
     public static final UserProjection EMPTY = new UserProjection(
             null, null, null, null, null, null, null, null
     );
+
+    private boolean isSelf(ViewerContext viewerContext){
+        if(viewerContext == null || viewerContext.getUserId() == null || keycloak_id == null){
+            return false;
+        }
+
+        return viewerContext.getUserId().equals(keycloak_id.toString());
+    }
+
+    private boolean canViewAnonymous(ViewerContext viewerContext){
+        if (viewerContext == null) return  false;
+        return isSelf(viewerContext) || viewerContext.isModeratorOrAdmin();
+    }
+
 
     @Override
     public String getFirstName() {

@@ -4,8 +4,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety.*;
 
-import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
@@ -53,7 +51,6 @@ public class ContentContentReportServiceImpl implements ContentReportService {
     private final PostRepository postRepository;
     private final ThreadRepository threadRepository;
     private final AppUserRepository appUserRepository;
-    private final CategoryRepository categoryRepository;
 
     public ContentContentReportServiceImpl(
             TransactionalOperator transactionalOperator,
@@ -65,8 +62,7 @@ public class ContentContentReportServiceImpl implements ContentReportService {
             UserReportHistoryRepository userReportHistoryRepository,
             PostRepository postRepository,
             ThreadRepository threadRepository,
-            AppUserRepository appUserRepository,
-            CategoryRepository categoryRepository) {
+            AppUserRepository appUserRepository) {
         this.transactionalOperator = transactionalOperator;
         this.contentReportRepository = contentReportRepository;
         this.reportTemplateRepository = reportTemplateRepository;
@@ -77,7 +73,6 @@ public class ContentContentReportServiceImpl implements ContentReportService {
         this.postRepository = postRepository;
         this.threadRepository = threadRepository;
         this.appUserRepository = appUserRepository;
-        this.categoryRepository = categoryRepository;
     }
 
     // ==================== USER ACTIONS ====================
@@ -861,6 +856,7 @@ public class ContentContentReportServiceImpl implements ContentReportService {
         // Fetch thread (if exists)
         Mono<ThreadProjection> threadMono = report.getThreadId() != null
                 ? threadRepository.findThreadProjectionById(report.getThreadId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                  .defaultIfEmpty(ThreadProjection.EMPTY)
                   .cache()
                 : Mono.just(ThreadProjection.EMPTY);
 
@@ -871,12 +867,13 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(
-                        allUserIds, viewerId, isAdmin, isModeratorOrAdmin
-                )
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> usersMap = allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(
+                            allUserIds, viewerId, isAdmin, isModeratorOrAdmin
+                    )
+                    .collectMap(UserProjection::keycloak_id);
 
         return Mono.zip(
                 threadMono,
@@ -897,15 +894,22 @@ public class ContentContentReportServiceImpl implements ContentReportService {
 
 
 
-            UserDetails reporterDetails = reporter != null ? reporter.toUserDetails() : UserDetails.defaultUser();
+            UserDetails reporterDetails = reporter != null ? reporter.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
-            UserDetails reportedUserDetails = reportedUser != null ?  reportedUser.toUserDetails() : UserDetails.defaultUser();
+            UserDetails reportedUserDetails = reportedUser != null ?  reportedUser.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
-            ThreadDetails threadDetails = thread.toThreadDetails();
+            boolean isCategoryVisible = thread.thread_id() != null && Boolean.TRUE.equals(thread.is_category_visible());
 
-            UserDetails assignedModeratorDetails = assignedModerator != null ? assignedModerator.toUserDetails() : UserDetails.defaultUser();
+            ThreadDetails threadDetails = thread.thread_id() != null
+                    ? isCategoryVisible
+                        ? thread.toThreadDetails(viewerContext)
+                        : thread.toRestrictedThreadDetails()
+                    : ThreadDetails.defaultThread();
 
-            UserDetails reviewerDetails = reviewer != null ? reviewer.toUserDetails() : UserDetails.defaultUser();
+            UserDetails assignedModeratorDetails = assignedModerator != null ? assignedModerator.toUserDetails(viewerContext) : UserDetails.defaultUser();
+
+            UserDetails reviewerDetails = reviewer != null ? reviewer.toUserDetails(viewerContext) : UserDetails.defaultUser();
+
 
             return mapToTypedResponseWithData(
                     report,
@@ -914,7 +918,7 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                     threadDetails,
                     assignedModeratorDetails,
                     reviewerDetails,
-                    thread.can_view()
+                    isCategoryVisible
             );
         });
     }
@@ -959,10 +963,11 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> usersMap = allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                    .collectMap(UserProjection::keycloak_id);
 
         return Mono.zip(
                 threadsDetailMap,
@@ -974,29 +979,36 @@ public class ContentContentReportServiceImpl implements ContentReportService {
 
             List<ReportResponse> responses = reports.stream()
                     .map(report -> {
+                        UUID threadId = report.getThreadId();
 
                         UserProjection reporter = users.getOrDefault(report.getReporterId(), null);
 
                         UserProjection reportedUser = users.getOrDefault(report.getReportedUserId(), null);
 
-                        ThreadProjection thread = threads.getOrDefault(report.getThreadId(), null);
+                        ThreadProjection thread = threadId != null
+                            ? threads.getOrDefault(threadId, null)
+                            : null;
 
                         UserProjection assignedModerator = users.getOrDefault(report.getAssignedModeratorId(), null);
 
                         UserProjection reviewer = users.getOrDefault(report.getReviewedBy(), null);
 
 
-                        UserDetails reporterDetails = reporter != null ? reporter.toMinimalUserDetails() : UserDetails.defaultUser();
+                        UserDetails reporterDetails = reporter != null ? reporter.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                        UserDetails reportedUserDetails = reportedUser != null ?  reportedUser.toMinimalUserDetails() : UserDetails.defaultUser();
+                        UserDetails reportedUserDetails = reportedUser != null ?  reportedUser.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                        ThreadDetails threadDetails = thread != null ? thread.toMinimalThreadDetails() : ThreadDetails.defaultThread();
+                        Boolean isCategoryVisible = thread != null && Boolean.TRUE.equals(thread.is_category_visible());
 
-                        UserDetails assignedModeratorDetails = assignedModerator != null ? assignedModerator.toMinimalUserDetails() : UserDetails.defaultUser();
+                        ThreadDetails threadDetails = thread != null
+                                ? isCategoryVisible
+                                     ? thread.toMinimalThreadDetails(viewerContext)
+                                     : thread.toRestrictedThreadDetails()
+                                : ThreadDetails.defaultThread();
 
-                        UserDetails reviewerDetails = reviewer != null ? reviewer.toMinimalUserDetails() : UserDetails.defaultUser();
+                        UserDetails assignedModeratorDetails = assignedModerator != null ? assignedModerator.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                        Boolean canView = thread != null ? thread.can_view() : false;
+                        UserDetails reviewerDetails = reviewer != null ? reviewer.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
                         return mapToTypedResponseWithData(
                                 report,
@@ -1005,7 +1017,7 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                                 threadDetails,
                                 assignedModeratorDetails,
                                 reviewerDetails,
-                                canView
+                                isCategoryVisible
                         );
                     })
                     .toList();
@@ -1046,17 +1058,27 @@ public class ContentContentReportServiceImpl implements ContentReportService {
     ){}
 
     private FilterMetadata<ReportFilterDto> buildAllReportFilters(EnrichedReportData data){
-        // Build reporter options
+        // Build reporter options (exclude anonymous reports to protect reporter privacy in filters)
         Map<UUID, Long> reporterCounts = data.reports().stream()
+                .filter(report -> !Boolean.TRUE.equals(report.getIsAnonymous()))
+                .filter(report -> report.getReporterId() != null)
                 .collect(Collectors.groupingBy(
                         ContentReportEntity::getReporterId,
                         Collectors.counting()
                 ));
 
-        List<FilterOption> reporterOptions = data.users().entrySet().stream()
+        Map<UUID, UserProjection> uniqueReporters = data.users().entrySet().stream()
+                .filter(entry -> reporterCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> reporterOptions = uniqueReporters.entrySet().stream()
                 .map(entry -> {
                     UUID reporterId = entry.getKey();
-                    UserDetails reporter = entry.getValue().toUserDetails();
+                    UserDetails reporter = entry.getValue().toUserDetails(null);
                     long count = reporterCounts.getOrDefault(reporterId, 0L);
                     return FilterOption.ofUser(
                             reporterId,
@@ -1066,7 +1088,6 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1078,10 +1099,18 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> reportedUserOptions = data.users().entrySet().stream()
+        Map<UUID, UserProjection> uniqueReportedUsers = data.users().entrySet().stream()
+                .filter(entry -> reportedUserCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> reportedUserOptions = uniqueReportedUsers.entrySet().stream()
                 .map(entry -> {
                     UUID reportedUserId = entry.getKey();
-                    UserDetails reportedUser = entry.getValue().toUserDetails();
+                    UserDetails reportedUser = entry.getValue().toUserDetails(null);
                     long count = reportedUserCounts.getOrDefault(reportedUserId, 0L);
                     return FilterOption.ofUser(
                             reportedUserId,
@@ -1091,7 +1120,6 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1106,9 +1134,12 @@ public class ContentContentReportServiceImpl implements ContentReportService {
 
 
         List<FilterOption> threadOptions = data.threads().entrySet().stream()
+                .filter(entry -> entry.getKey() != null) // Defensive key
+                .filter(entry -> threadCounts.containsKey(entry.getKey()))
+                .filter(entry -> entry.getValue().is_category_visible())
                 .map(entry -> {
                     UUID threadId = entry.getKey();
-                    ThreadDetails thread = entry.getValue().toThreadDetails();
+                    ThreadDetails thread = entry.getValue().toThreadDetails(null);
                     long count = threadCounts.getOrDefault(threadId, 0L);
                     return FilterOption.ofEntity(
                             threadId,
@@ -1128,10 +1159,18 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> assignedModeratorOptions = data.users().entrySet().stream()
+        Map<UUID, UserProjection> uniqueModerators = data.users().entrySet().stream()
+                .filter(entry -> assignedModeratorCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> assignedModeratorOptions = uniqueModerators.entrySet().stream()
                 .map(entry -> {
                     UUID moderatorId = entry.getKey();
-                    UserDetails moderator = entry.getValue().toUserDetails();
+                    UserDetails moderator = entry.getValue().toUserDetails(null);
                     long count = assignedModeratorCounts.getOrDefault(moderatorId, 0L);
                     return FilterOption.ofUser(
                             moderatorId,
@@ -1141,7 +1180,6 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1153,10 +1191,18 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> reviewerOptions = data.users().entrySet().stream()
+        Map<UUID, UserProjection> uniqueReviewers = data.users().entrySet().stream()
+                .filter(entry -> reviewerCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> reviewerOptions = uniqueReviewers.entrySet().stream()
                 .map(entry -> {
                     UUID reviewerId = entry.getKey();
-                    UserDetails reviewer = entry.getValue().toUserDetails();
+                    UserDetails reviewer = entry.getValue().toUserDetails(null);
                     long count = reviewerCounts.getOrDefault(reviewerId, 0L);
                     return FilterOption.ofUser(
                             reviewerId,
@@ -1166,7 +1212,6 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -1182,8 +1227,8 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 .map(status -> FilterOption.ofEnum(
                     status.getDisplayName(),
                     status.name(),
-                    statusCounts.getOrDefault(status, 0L)
-                ))
+                    status.getDescription(),
+                    statusCounts.getOrDefault(status, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -1200,8 +1245,8 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 .map(targetType -> FilterOption.ofEnum(
                         targetType.getDisplayName(),
                         targetType.name(),
-                        targetTypeCounts.getOrDefault(targetType, 0L)
-                ))
+                        targetType.getDescription(),
+                        targetTypeCounts.getOrDefault(targetType, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -1215,11 +1260,11 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 ));
 
         List<FilterOption> reportCategoryOptions = Arrays.stream(ReportCategory.values())
-                .map(category -> FilterOption.ofEnum(
-                        category.getDisplayName(),
-                        category.name(),
-                        reportCategoryCounts.getOrDefault(category, 0L)
-                ))
+                .map(reportCategory -> FilterOption.ofEnum(
+                        reportCategory.getDisplayName(),
+                        reportCategory.name(),
+                        reportCategory.getDescription(),
+                        reportCategoryCounts.getOrDefault(reportCategory, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -1236,8 +1281,8 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 .map(severity -> FilterOption.ofEnum(
                         severity.getDisplayName(),
                         severity.name(),
-                        severityCounts.getOrDefault(severity, 0L)
-                ))
+                        severity.getDescription(),
+                        severityCounts.getOrDefault(severity, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -1274,8 +1319,8 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 .map(targetType -> FilterOption.ofEnum(
                         targetType.getDisplayName(),
                         targetType.name(),
-                        targetTypeCounts.getOrDefault(targetType, 0L)
-                ))
+                        targetType.getDescription(),
+                        targetTypeCounts.getOrDefault(targetType, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -1287,11 +1332,11 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 ));
 
         List<FilterOption> statusOptions = Arrays.stream(ReportStatus.values())
-                .map(status -> FilterOption.ofEnum(
-                        status.getDisplayName(),
-                        status.name(),
-                        statusCounts.getOrDefault(status, 0L)
-                ))
+                .map(reportStatus -> FilterOption.ofEnum(
+                        reportStatus.getDisplayName(),
+                        reportStatus.name(),
+                        reportStatus.getDescription(),
+                        statusCounts.getOrDefault(reportStatus, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -1305,11 +1350,11 @@ public class ContentContentReportServiceImpl implements ContentReportService {
                 ));
 
         List<FilterOption> reportCategoryOptions = Arrays.stream(ReportCategory.values())
-                .map(category -> FilterOption.ofEnum(
-                        category.getDisplayName(),
-                        category.name(),
-                        reportCategoryCounts.getOrDefault(category, 0L)
-                ))
+                .map(reportCategory -> FilterOption.ofEnum(
+                        reportCategory.getDisplayName(),
+                        reportCategory.name(),
+                        reportCategory.getDescription(),
+                        reportCategoryCounts.getOrDefault(reportCategory, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 

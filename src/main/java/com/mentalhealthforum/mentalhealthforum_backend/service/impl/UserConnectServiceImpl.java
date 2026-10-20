@@ -1,10 +1,14 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.ConnectionParticipants;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.discovery.UserConnectResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.UserConnectFilterDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ConnectionStatus;
@@ -13,7 +17,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.ErrorCode;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.ConnectionSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiException;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
-import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
+
 import com.mentalhealthforum.mentalhealthforum_backend.model.UserConnectEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AppUserRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.UserConnectRepository;
@@ -26,6 +30,8 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Service
@@ -36,18 +42,16 @@ public class UserConnectServiceImpl implements UserConnectService {
     private final TransactionalOperator transactionalOperator;
     private final UserConnectRepository userConnectRepository;
     private final AppUserRepository appUserRepository;
-    private final AppUserServiceImpl appUserService;
 
 
     public UserConnectServiceImpl(
             TransactionalOperator transactionalOperator,
             UserConnectRepository userConnectRepository,
-            AppUserRepository appUserRepository,
-            AppUserServiceImpl appUserService) {
+            AppUserRepository appUserRepository) {
         this.transactionalOperator = transactionalOperator;
         this.userConnectRepository = userConnectRepository;
         this.appUserRepository = appUserRepository;
-        this.appUserService = appUserService;
+
     }
 
     @Override
@@ -229,18 +233,21 @@ public class UserConnectServiceImpl implements UserConnectService {
                     List<UserConnectEntity> connections = tuple.getT1();
                     long totalCount = tuple.getT2();
 
-                    FilterMetadata<Object> filters = FilterMetadata.builder()
-                            .sortOptions(getConnectionSortOptions())
-                            .build();
-
                     if(connections.isEmpty()){
+
+                        FilterMetadata<Object> filters = FilterMetadata.builder()
+                                .sortOptions(getConnectionSortOptions())
+                                .build();
+
                         return Mono.just(new PaginatedResponse<>(List.of(), page, size, totalCount, filters));
                     }
 
                     return enrichConnectionsWithBatchData(connections, viewerContext)
-                            .map(enriched ->
-                                    new PaginatedResponse<>(enriched, page, size, totalCount, filters)
-                            );
+                            .map(enriched -> {
+
+                                FilterMetadata<UserConnectFilterDto> filters = buildConnectionFilters(enriched);
+                                return new PaginatedResponse<>(enriched, page, size, totalCount, filters);
+                            });
                 });
 
     }
@@ -333,12 +340,13 @@ public class UserConnectServiceImpl implements UserConnectService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(
-                        allUserIds, viewerId, isAdmin, isModeratorOrAdmin
-                )
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> usersMap =  allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(
+                            allUserIds, viewerId, isAdmin, isModeratorOrAdmin
+                    )
+                    .collectMap(UserProjection::keycloak_id);
 
         return usersMap.map(user -> {
 
@@ -348,9 +356,9 @@ public class UserConnectServiceImpl implements UserConnectService {
             UserProjection initiator = user.getOrDefault(initiatedBy, null);
             UserProjection recipient = user.getOrDefault(recipientId, null);
 
-            UserDetails initiatorDetails = initiator != null? initiator.toUserDetails() : UserDetails.defaultUser();
+            UserDetails initiatorDetails = initiator != null? initiator.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
-            UserDetails recipientDetails = recipient != null? recipient.toUserDetails() : UserDetails.defaultUser();
+            UserDetails recipientDetails = recipient != null? recipient.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
             return mapResponseWithData(connection, initiatorDetails, recipientDetails, viewerId);
 
@@ -382,10 +390,11 @@ public class UserConnectServiceImpl implements UserConnectService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> usersMap = allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                    .collectMap(UserProjection::keycloak_id);
 
 
         return usersMap
@@ -398,9 +407,9 @@ public class UserConnectServiceImpl implements UserConnectService {
                                     UserProjection initiator = user.getOrDefault(initiatedBy, null);
                                     UserProjection recipient = user.getOrDefault(recipientId, null);
 
-                                    UserDetails initiatorDetails = initiator != null? initiator.toUserDetails() : UserDetails.defaultUser();
+                                    UserDetails initiatorDetails = initiator != null? initiator.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                                    UserDetails recipientDetails = recipient != null? recipient.toUserDetails() : UserDetails.defaultUser();
+                                    UserDetails recipientDetails = recipient != null? recipient.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
                                     return mapResponseWithData(connection, initiatorDetails, recipientDetails, viewerId);
 
@@ -424,21 +433,71 @@ public class UserConnectServiceImpl implements UserConnectService {
                 ? ConnectionType.OUTGOING
                 : ConnectionType.INCOMING;
 
+        EnumDetailResponse connectionTypeDetail = connectionType.toDetail();
+
+        EnumDetailResponse connectionStatusDetail = connection.getStatus().toDetail();
+
+        // Resolve the primary partner (whoever is NOT the viewer, matching the database sort)
+        UserDetails otherUser = connection.getInitiatedBy().equals(viewerId)
+                ? recipient
+                : initiatedBy;
+
+        ConnectionParticipants participants = ConnectionParticipants.builder()
+                .initiatedBy(initiatedBy)
+                .recipient(recipient)
+                .build();
+
         return  UserConnectResponse.builder()
                 .id(connection.getId())
-                .connectionStatus(connection.getStatus())
+                .connectionStatus(connectionStatusDetail)
                 .notificationEnabled(connection.getNotificationEnabled())
                 .createdAt(connection.getCreatedAt())
 
-                // Initiator details
-                .initiatedBy(initiatedBy)
+                .otherUser(otherUser)
+                .participants(participants)
 
-                // Recipient details
-                .recipient(recipient)
-
-                .connectionType(connectionType)
-
+                .connectionType(connectionTypeDetail)
                 .build();
+    }
+
+
+
+    private FilterMetadata<UserConnectFilterDto> buildConnectionFilters(List<UserConnectResponse> responses){
+        // Build connection type options for individual types (INCOMING, OUTGOING)
+        Map<String, Long> connectionTypeCounts = responses.stream()
+                .map(response -> response.getConnectionType().getName())
+                .filter(Objects::nonNull)
+                .collect(Collectors.groupingBy(
+                        Function.identity(),
+                        Collectors.counting()
+                ));
+
+        List<FilterOption> connectionTypeOptions = Arrays.stream(ConnectionType.values())
+                .map(connectionType -> {
+                    // "ALL" represents the total set of connections
+                    long count = (connectionType == ConnectionType.ALL)
+                            ? responses.size()
+                            : connectionTypeCounts.getOrDefault(connectionType.name(), 0L);
+
+                    return FilterOption.ofEnum(
+                            connectionType.getDisplayName(),
+                            connectionType.name(),
+                            connectionType.getDescription(),
+                            count
+                    );
+                })
+                .filter(option -> option.getCount() > 0)
+                .toList();
+
+        UserConnectFilterDto userConnectFilters = UserConnectFilterDto.builder()
+                .connectionType(connectionTypeOptions)
+                .build();
+
+        return FilterMetadata.<UserConnectFilterDto>builder()
+                .filters(userConnectFilters)
+                .sortOptions(getConnectionSortOptions())
+                .build();
+
     }
 
     private List<SortOption> getConnectionSortOptions(){

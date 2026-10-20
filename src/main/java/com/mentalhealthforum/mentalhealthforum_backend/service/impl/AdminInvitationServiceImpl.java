@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterOption;
@@ -309,20 +310,24 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 });
     }
 
-    private Mono<PendingAdminInviteResponse> enrichSingleInviteWithData(AdminInvitationEntity entity, ViewerContext viewerContext){
+    private Mono<PendingAdminInviteResponse> enrichSingleInviteWithData(AdminInvitationEntity invitation, ViewerContext viewerContext){
 
         UUID viewerId = UUID.fromString(viewerContext.getUserId());
         boolean isAdmin = viewerContext.isAdmin();
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
 
+        if(invitation.getInvitedBy() == null){
+            return Mono.just(mapResponseWithData(invitation, UserDetails.defaultUser()));
+        }
+
         return appUserRepository.findUserProjectionByKeycloakId(
-                entity.getInvitedBy(), viewerId, isAdmin, isModeratorOrAdmin
+                invitation.getInvitedBy(), viewerId, isAdmin, isModeratorOrAdmin
         ).defaultIfEmpty(UserProjection.EMPTY)
                 .map(invitedBy -> {
 
-                    UserDetails invitedByDetails = invitedBy.keycloak_id() != null ? invitedBy.toUserDetails() : UserDetails.defaultUser();
+                    UserDetails invitedByDetails = invitedBy.keycloak_id() != null ? invitedBy.toUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                    return mapResponseWithData(entity, invitedByDetails);
+                    return mapResponseWithData(invitation, invitedByDetails);
                 });
 
     }
@@ -351,12 +356,13 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .toList();
 
         // Batch fetch inviters
-        Mono<Map<UUID, UserProjection>> invitersMono = appUserRepository
-                .findUserProjectionsByKeycloakIds(
-                        inviterIds, viewerId, isAdmin, isModeratorOrAdmin
-                )
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> invitersMono = inviterIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(
+                            inviterIds, viewerId, isAdmin, isModeratorOrAdmin
+                    )
+                    .collectMap(UserProjection::keycloak_id);
 
         return invitersMono.map(inviters -> {
 
@@ -364,7 +370,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                     .map(record -> {
                         UserProjection invitedBy = inviters.getOrDefault(record.getInvitedBy(), null);
 
-                        UserDetails invitedByDetails = invitedBy != null ? invitedBy.toMinimalUserDetails() : UserDetails.defaultUser();
+                        UserDetails invitedByDetails = invitedBy != null ? invitedBy.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
                         return mapResponseWithData(record, invitedByDetails);
                     })
@@ -376,29 +382,37 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
     }
 
     private PendingAdminInviteResponse mapResponseWithData(
-            AdminInvitationEntity entity,
+            AdminInvitationEntity invitation,
             UserDetails invitedBy
     ){
 
-        boolean isEnabled = entity.getIsEnabled() != null ? entity.getIsEnabled() : false;
-        boolean isEmailVerified = entity.getIsEmailVerified() != null ? entity.getIsEmailVerified() : false;
+        boolean isEnabled = invitation.getIsEnabled() != null ? invitation.getIsEnabled() : false;
+        boolean isEmailVerified = invitation.getIsEmailVerified() != null ? invitation.getIsEmailVerified() : false;
+
+        List<EnumDetailResponse> groupDetails = Arrays.stream(invitation.getGroupPaths())
+                .map(GroupPath::toDetail)
+                .toList();
+
+        EnumDetailResponse stageDetail = invitation.getCurrentStage() != null
+                ? invitation.getCurrentStage().toDetail()
+                : null;
 
         return PendingAdminInviteResponse.builder()
-                .userId(entity.getKeycloakId())
-                .username(entity.getUsername())
-                .firstName(entity.getFirstName())
-                .lastName(entity.getLastName())
-                .email(entity.getEmail())
-                .groups(entity.getGroupPaths())
+                .userId(invitation.getKeycloakId())
+                .username(invitation.getUsername())
+                .firstName(invitation.getFirstName())
+                .lastName(invitation.getLastName())
+                .email(invitation.getEmail())
+                .groups(groupDetails)
                 .isEnabled(isEnabled)
                 .isEmailVerified(isEmailVerified)
                 .invitedBy(invitedBy)
-                .dateCreated(entity.getDateCreated())
-                .updatedAt(entity.getUpdatedAt())
-                .currentStage(entity.getCurrentStage())
-                .expiresAt(entity.getExpiresAt())
-                .isExpired(entity.isExpired())
-                .isEligibleForPurge(entity.isEligibleForPurge())
+                .dateCreated(invitation.getDateCreated())
+                .updatedAt(invitation.getUpdatedAt())
+                .currentStage(stageDetail)
+                .expiresAt(invitation.getExpiresAt())
+                .isExpired(invitation.isExpired())
+                .isEligibleForPurge(invitation.isEligibleForPurge())
                 .build();
 
     }
@@ -424,8 +438,8 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .map(stage -> FilterOption.ofEnum(
                         stage.getDisplayName(),
                         stage.name(),
-                        stageCounts.getOrDefault(stage, 0L)
-                ))
+                        stage.getDescription(),
+                        stageCounts.getOrDefault(stage, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -440,7 +454,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
         List<FilterOption> inviterOptions = data.inviters().entrySet().stream()
                 .map(entry -> {
                     UUID inviterId = entry.getKey();
-                    UserDetails inviter = entry.getValue().toUserDetails();
+                    UserDetails inviter = entry.getValue().toUserDetails(null);
                     long count = inviterCounts.getOrDefault(inviterId, 0L);
                     return FilterOption.ofUser(
                             inviterId,
@@ -454,8 +468,9 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .toList();
 
         // Build group options
-        Map<GroupPath, Long> groupCounts = data.invites().stream()
-                .flatMap(invite -> Arrays.stream(invite.getGroups()))
+        Map<GroupPath, Long> groupCounts = data.records.stream()
+                .filter(record -> record.getGroupPaths() != null)
+                .flatMap(record -> Arrays.stream(record.getGroupPaths()))
                 .collect(Collectors.groupingBy(
                         Function.identity(),
                         Collectors.counting()
@@ -465,8 +480,8 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .map(group -> FilterOption.ofEnum(
                         group.getDisplayName(),
                         group.name(),
-                        groupCounts.getOrDefault(group, 0L)
-                ))
+                        group.getDescription(),
+                        groupCounts.getOrDefault(group, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 

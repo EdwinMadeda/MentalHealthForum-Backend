@@ -78,12 +78,12 @@ public class UserController {
     ) {
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
-        Mono<Void> syncMono = userService.getUser(String.valueOf(userId))
-                .flatMap(keycloakUserDto -> appUserService.syncUserViaAdminClient(keycloakUserDto, viewerContext))
-                .then();
+        Mono<KeycloakUserDto> syncMono = userService.getUser(String.valueOf(userId))
+                .flatMap(keycloakUserDto -> appUserService.syncUserViaAdminClient(keycloakUserDto, viewerContext)
+                        .thenReturn(keycloakUserDto));
 
         return syncMono
-                .then(appUserService.getAppUserWithContext(String.valueOf(userId), viewerContext))
+                .flatMap(KeycloakUserDto -> appUserService.getAppUserWithContext(KeycloakUserDto, viewerContext))
                 .map(user -> {
                     String message = "User details retrieved successfully";
                     StandardSuccessResponse<UserResponse> response = new StandardSuccessResponse<>(message, user);

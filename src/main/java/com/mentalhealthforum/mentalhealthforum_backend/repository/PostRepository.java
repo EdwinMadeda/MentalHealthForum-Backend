@@ -30,7 +30,6 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
     @Query("""
             SELECT * FROM forum_posts p
             INNER JOIN forum_threads t ON p.thread_id = t.id
-            INNER JOIN forum_categories c ON t.category_id = c.id
             WHERE (:threadId IS NULL OR p.thread_id = :threadId::uuid)
                 AND (:authorId IS NULL OR p.author_id = :authorId::uuid)
                 AND (:flaggedForReview IS NULL OR p.flagged_for_review = :flaggedForReview)
@@ -47,9 +46,6 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
    
                         OR public.unaccent_immutable(p.content) % public.unaccent_immutable(:search)
                 )
-    
-                -- Category visibility
-                AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
     
                 AND p.is_deleted = :isDeleted
                 ORDER BY
@@ -80,10 +76,6 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
                 LIMIT :limit OFFSET :offset
     """)
     Flux<PostEntity> findPostsPaginated(
-            @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("threadId") UUID threadId,
             @Param("authorId") UUID authorId,
             @Param("parentPostId") UUID parentPostId,
@@ -101,7 +93,6 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
     @Query("""
             SELECT COUNT(*) FROM forum_posts p
             INNER JOIN forum_threads t ON p.thread_id = t.id
-            INNER JOIN forum_categories c ON t.category_id = c.id
             WHERE (:threadId IS NULL OR p.thread_id = :threadId::uuid)
                 AND (:authorId IS NULL OR p.author_id = :authorId::uuid)
                 AND (:flaggedForReview IS NULL OR p.flagged_for_review = :flaggedForReview)
@@ -118,17 +109,10 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
    
                         OR public.unaccent_immutable(p.content) % public.unaccent_immutable(:search)
                 )
-    
-                -- Category visibility
-                AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
  
                 AND p.is_deleted = :isDeleted
     """)
     Mono<Long> countPostsWithFilters(
-            @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("threadId") UUID threadId,
             @Param("authorId") UUID authorId,
             @Param("parentPostId") UUID parentPostId,
@@ -228,16 +212,17 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
                p.is_anonymous,
                p.anonymous_identifier,
                p.created_at,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
     
                -- Author (of this post)
-               a.id AS author_id
-               a.first_name AS author_first_name
-               a.last_name AS author_last_name
-               a.username AS author_username
-               a.display_name AS author_display_name
-               a.avatar_url AS author_avatar_url
-               a.last_active_at AS author_last_active_at
+               a.id AS author_id,
+               a.first_name AS author_first_name,
+               a.last_name AS author_last_name,
+               a.username AS author_username,
+               a.display_name AS author_display_name,
+               a.avatar_url AS author_avatar_url,
+               a.last_active_at AS author_last_active_at,
+               profile_is_visible(a.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS author_is_visible
   
         FROM forum_posts p
         INNER JOIN forum_threads t ON p.thread_id = t.id
@@ -261,16 +246,17 @@ public interface PostRepository extends R2dbcRepository<PostEntity, UUID> {
                p.is_anonymous,
                p.anonymous_identifier,
                p.created_at,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
     
                -- Author (of this post)
-               a.id AS author_id
-               a.first_name AS author_first_name
-               a.last_name AS author_last_name
-               a.username AS author_username
-               a.display_name AS author_display_name
-               a.avatar_url AS author_avatar_url
-               a.last_active_at AS author_last_active_at
+               a.id AS author_id,
+               a.first_name AS author_first_name,
+               a.last_name AS author_last_name,
+               a.username AS author_username,
+               a.display_name AS author_display_name,
+               a.avatar_url AS author_avatar_url,
+               a.last_active_at AS author_last_active_at,
+               profile_is_visible(a.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS author_is_visible
     
         FROM forum_posts p
         INNER JOIN forum_threads t ON p.thread_id = t.id

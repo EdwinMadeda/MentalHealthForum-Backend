@@ -23,9 +23,10 @@ public class WatchThreadResponse {
     // References (nested)
     private ThreadDetails thread;
     private CategoryDetails category;
-    private UserDetails creator;
 
     // View-specific
     private Boolean isBookmarked;
+
+    private Boolean canView;
 
 }

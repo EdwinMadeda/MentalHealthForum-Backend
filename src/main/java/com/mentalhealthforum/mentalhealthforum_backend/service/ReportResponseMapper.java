@@ -1,9 +1,11 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety.PostReportResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety.ReportResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety.ThreadReportResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.contentReportsComprehensiveSafety.UserReportResponse;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.PostDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.model.ContentReportEntity;
@@ -20,19 +22,20 @@ public class ReportResponseMapper {
             UserDetails reviewer
     ) {
 
+            ReportMetadata metadata = ReportMetadata.from(report);
 
             return ThreadReportResponse.builder()
                     .id(report.getId())
-                    .targetType(report.getTargetType())
-                    .reportCategory(report.getReportCategory())
-                    .severity(report.getSeverity())
+                    .targetType(metadata.targetType)
+                    .reportCategory(metadata.reportCategory)
+                    .severity(metadata.severity)
                     .reason(report.getReason())
                     .details(report.getDetails())
-                    .status(report.getStatus())
+                    .status(metadata.reportStatus)
                     .resolutionNotes(report.getResolutionNotes())
-                    .actionTaken(report.getActionTaken())
+                    .actionTaken(metadata.actionTaken)
                     .actionTakenDetails(report.getActionTakenDetails())
-                    .dismissalReason(report.getDismissalReason())
+                    .dismissalReason(metadata.dismissalReason)
                     .reportedAt(report.getReportedAt())
                     .lastModifiedAt(report.getLastModifiedAt())
                     .isAnonymous(report.getIsAnonymous())
@@ -55,26 +58,33 @@ public class ReportResponseMapper {
             Boolean canView
 
     ) {
-           String postContent = canView ? report.getPostContent() : "[Content Unavailable]";
+            ReportMetadata metadata = ReportMetadata.from(report);
+
+            String postContent = canView ? report.getPostContent() : "[Content Unavailable]";
+
+            PostDetails post = PostDetails.builder()
+                    .id(report.getPostId())
+                    .content(postContent)
+                    .canView(canView)
+                    .build();
 
             return PostReportResponse.builder()
                     .id(report.getId())
-                    .targetType(report.getTargetType())
-                    .reportCategory(report.getReportCategory())
-                    .severity(report.getSeverity())
+                    .targetType(metadata.targetType)
+                    .reportCategory(metadata.reportCategory)
+                    .severity(metadata.severity)
                     .reason(report.getReason())
                     .details(report.getDetails())
-                    .status(report.getStatus())
+                    .status(metadata.reportStatus)
                     .resolutionNotes(report.getResolutionNotes())
-                    .actionTaken(report.getActionTaken())
+                    .actionTaken(metadata.actionTaken)
                     .actionTakenDetails(report.getActionTakenDetails())
-                    .dismissalReason(report.getDismissalReason())
+                    .dismissalReason(metadata.dismissalReason)
                     .reportedAt(report.getReportedAt())
                     .lastModifiedAt(report.getLastModifiedAt())
                     .isAnonymous(report.getIsAnonymous())
                     .reporter(reporter)
-                    .postId(report.getPostId())
-                    .postContent(postContent)
+                    .post(post)
                     .thread(thread)
                     .reportedUser(reportedUser)
                     .assignedModerator(assignedModerator)
@@ -92,20 +102,20 @@ public class ReportResponseMapper {
             UserDetails reviewer
     ){
 
-
+        ReportMetadata metadata = ReportMetadata.from(report);
 
         return UserReportResponse.builder()
                 .id(report.getId())
-                .targetType(report.getTargetType())
-                .reportCategory(report.getReportCategory())
-                .severity(report.getSeverity())
+                .targetType(metadata.targetType)
+                .reportCategory(metadata.reportCategory)
+                .severity(metadata.severity)
                 .reason(report.getReason())
                 .details(report.getDetails())
-                .status(report.getStatus())
+                .status(metadata.reportStatus)
                 .resolutionNotes(report.getResolutionNotes())
-                .actionTaken(report.getActionTaken())
+                .actionTaken(metadata.actionTaken)
                 .actionTakenDetails(report.getActionTakenDetails())
-                .dismissalReason(report.getDismissalReason())
+                .dismissalReason(metadata.dismissalReason)
                 .reportedAt(report.getReportedAt())
                 .lastModifiedAt(report.getLastModifiedAt())
                 .isAnonymous(report.getIsAnonymous())
@@ -142,6 +152,26 @@ public class ReportResponseMapper {
             case USER -> toUserReportResponse(report, effectiveReporter, reportedUserDetails, assignedModeratorDetails, reviewerDetails);
 
         };
+    }
+
+    private record ReportMetadata(
+        EnumDetailResponse targetType,
+        EnumDetailResponse reportCategory,
+        EnumDetailResponse severity,
+        EnumDetailResponse reportStatus,
+        EnumDetailResponse actionTaken,
+        EnumDetailResponse dismissalReason
+    ){
+        static ReportMetadata from(ContentReportEntity report){
+            return new ReportMetadata(
+                    report.getTargetType().toDetail(),
+                    report.getReportCategory().toDetail(),
+                    report.getSeverity().toDetail(),
+                    report.getStatus().toDetail(),
+                    report.getActionTaken() != null ? report.getActionTaken().toDetail() : null,
+                    report.getDismissalReason() != null ?  report.getDismissalReason().toDetail() : null
+            );
+        }
     }
 
 }

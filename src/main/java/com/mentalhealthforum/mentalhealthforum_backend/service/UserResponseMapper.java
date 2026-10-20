@@ -1,6 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service;
 
-import com.mentalhealthforum.mentalhealthforum_backend.contants.AppConstants;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.timezone.TimezoneDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserResponse;
@@ -9,6 +9,9 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileVisibility;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.RealmRole;
 import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import org.springframework.stereotype.Component;
+
+import java.util.Arrays;
+import java.util.List;
 
 @Component
 public class UserResponseMapper {
@@ -38,7 +41,7 @@ public class UserResponseMapper {
     public UserResponse toSelfResponse(AppUserEntity targetUser){
         UserResponse response = buildBaseResponse(targetUser, true);
         setPrivateFields(response, targetUser);
-        response.setProfileVisibility(targetUser.getProfileVisibility());
+        response.setProfileVisibility(targetUser.getProfileVisibility().toDetail());
         return response;
     }
 
@@ -55,14 +58,14 @@ public class UserResponseMapper {
         response.setPendingEmail(null);
 
         // Admin transparency: viewer or target is admin/moderator show all extended fields
-        if(AppConstants.ENFORCE_ADMIN_TRANSPARENCY && isAdminOrModerator(targetUser, viewerContext)){
+        if(isAdminOrModerator(targetUser, viewerContext)){
             setExtendedFields(response, targetUser);
-            response.setProfileVisibility(targetUser.getProfileVisibility());
+            response.setProfileVisibility(targetUser.getProfileVisibility().toDetail());
 
             if(viewerContext.isAdmin()){
                 response.setIsOnboarding(targetUser.isOnboarding());
                 response.setLastLoginAt(targetUser.getLastLoginAt());
-                response.setAccountStatus(targetUser.getAccountStatus());
+                response.setAccountStatus(targetUser.getAccountStatus().toDetail());
                 response.setIsEnabled(targetUser.getIsEnabled());
             }
 
@@ -76,6 +79,17 @@ public class UserResponseMapper {
     // ---------- private builders ----------
 
     private UserResponse buildBaseResponse(AppUserEntity appUser, boolean isSelf) {
+
+        // Map raw roles to rich enum detail responses
+        List<EnumDetailResponse> roleDetails = Arrays.stream(RealmRole.fromRoleNames(appUser.getRoles()))
+                .map(RealmRole::toDetail)
+                .toList();
+
+        // Map raw groups to rich enum detail responses
+        List<EnumDetailResponse> groupDetails = Arrays.stream(GroupPath.fromPaths(appUser.getGroups()))
+                .map(GroupPath::toDetail)
+                .toList();
+
         UserResponse response = new UserResponse(
                 appUser.getKeycloakId(),
                 appUser.getDateJoined(),
@@ -86,8 +100,8 @@ public class UserResponseMapper {
                 appUser.getLastActiveAt(),
                 appUser.getLastPostedAt(),
                 appUser.isActive(),
-                RealmRole.fromRoleNames(appUser.getRoles()),
-                GroupPath.fromPaths(appUser.getGroups())
+                roleDetails,
+                groupDetails
         );
         response.setInitials(appUser.getInitials());
         return response;
@@ -106,7 +120,7 @@ public class UserResponseMapper {
         response.setPendingEmail(appUser.getPendingEmail());
         response.setIsOnboarding(appUser.isOnboarding());
         response.setLastLoginAt(appUser.getLastLoginAt());
-        response.setAccountStatus(appUser.getAccountStatus());
+        response.setAccountStatus(appUser.getAccountStatus().toDetail());
     }
 
     private void setExtendedFields(UserResponse response, AppUserEntity appUser) {
@@ -121,27 +135,36 @@ public class UserResponseMapper {
 
     private UserResponse applyPrivacyForOther(UserResponse response, AppUserEntity targetUser) {
 
-        ProfileVisibility effectiveVisibility = targetUser.getProfileVisibility();
+        /**
+         * Historical Context & Field Projection Rules:
 
-        /*
-                           Visibility already enforced in entity for admin/moderator
-           MEMBERS_ONLY:   Visible to all logged‑in members → show all extended fields
-           CONNECTED_ONLY: Only visible to connected members → show all extended fields if connected
-           PRIVATE:        Strict privacy – only self or admins/mods (handled earlier in toOtherResponse).  For "others", we hide extended fields even if connected
+         * In earlier implementations, extended field projection was evaluated in Java
+         * using the switch block below. While core access checks have migrated to the
+         * database routine (is_profile_visible), this logic documents the field-level
+         * evaluation model:
 
-           (Future: other visibility values can be added)
+         * - MEMBERS_ONLY:   Visible to all logged-in members -> render extended fields.
+         * - CONNECTED_ONLY: Visible to connected members -> render extended fields only if isConnected == true.
+         * - PRIVATE:        Strict privacy -> hide extended fields for third parties, regardless of connection state.
 
-        * */
+         * Note on Privileged Overrides:
+         * Self-queries (isSelf == true) and administrative/moderator overrides bypass
+         * third-party visibility checks and receive full profile projections.
+         *
+         * <pre>{@code
+         * // Legacy Evaluation Pattern (for reference):
+         * ProfileVisibility effectiveVisibility = targetUser.getProfileVisibility();
+         * boolean showExtendedFields = switch (effectiveVisibility) {
+         *     case MEMBERS_ONLY -> true;
+         *     case CONNECTED_ONLY -> Boolean.TRUE.equals(targetUser.getIsConnected());
+         *     case PRIVATE -> false;
+         * };
+         * }</pre>
+         */
 
-        boolean showExtendedFields = switch (effectiveVisibility){
-            case MEMBERS_ONLY -> true;
-            case CONNECTED_ONLY -> Boolean.TRUE.equals(targetUser.getIsConnected());
-            case PRIVATE -> false;
-        };
-
-        if(showExtendedFields){
+        if(Boolean.TRUE.equals(targetUser.getIsProfileVisible())){
             setExtendedFields(response, targetUser);
-            response.setProfileVisibility(effectiveVisibility);
+            response.setProfileVisibility(targetUser.getProfileVisibility().toDetail());
         }
         else{
             // PRIVATE (or unexpected) - hide everything
@@ -152,7 +175,7 @@ public class UserResponseMapper {
             response.setTimezone(null);
             response.setTimezoneDetails(null);
             response.setLanguage(null);
-            response.setProfileVisibility(ProfileVisibility.PRIVATE);
+            response.setProfileVisibility(ProfileVisibility.PRIVATE.toDetail());
         }
 
         return response;
@@ -169,7 +192,9 @@ public class UserResponseMapper {
         }
     }
 
-    private boolean isAdminOrModerator(AppUserEntity appUser, ViewerContext viewer) {
-        return appUser.isModeratorOrAdmin() || viewer.isModeratorOrAdmin();
+    private boolean isAdminOrModerator(AppUserEntity targetUser, ViewerContext viewer) {
+        return targetUser.isModeratorOrAdmin() || viewer.isModeratorOrAdmin();
     }
+
+    
 }

@@ -16,12 +16,6 @@ public class AppConstants {
      */
     public static final Duration ACCOUNT_DELETION_RETENTION_WINDOW = Duration.ofDays(30);
 
-    /**
-     * When true, other users can see profiles of admins and moderators can see
-     * for transparency purposes.
-     */
-    public static final boolean ENFORCE_ADMIN_TRANSPARENCY = true;
-
     // ========== ACTIVITY TRACKING ==========
     /**
      * Cooldown period for updating last_active_at.

@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.SlugGenerationResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
@@ -19,7 +20,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryTagEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.*;
 import com.mentalhealthforum.mentalhealthforum_backend.service.CategoryService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.CategoryTagService;
-import com.mentalhealthforum.mentalhealthforum_backend.service.FocusCategoryService;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.SlugsUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +46,6 @@ public class CategoryServiceImpl implements CategoryService {
     private final CategoryTagRepository categoryTagRepository;
     private final CategoryTagAssignmentRepository categoryTagAssignmentRepository;
     private final FocusCategoryRepository focusCategoryRepository;
-    private final FocusCategoryService focusCategoryService;
 
 
     public CategoryServiceImpl(TransactionalOperator transactionalOperator,
@@ -55,8 +54,8 @@ public class CategoryServiceImpl implements CategoryService {
                                CategoryTagService categoryTagService,
                                CategoryTagRepository categoryTagRepository,
                                CategoryTagAssignmentRepository categoryTagAssignmentRepository,
-                               FocusCategoryRepository focusCategoryRepository,
-                               FocusCategoryService focusCategoryService) {
+                               FocusCategoryRepository focusCategoryRepository
+    ) {
         this.transactionalOperator = transactionalOperator;
         this.categoryRepository = categoryRepository;
         this.threadRepository = threadRepository;
@@ -64,7 +63,7 @@ public class CategoryServiceImpl implements CategoryService {
         this.categoryTagRepository = categoryTagRepository;
         this.categoryTagAssignmentRepository = categoryTagAssignmentRepository;
         this.focusCategoryRepository = focusCategoryRepository;
-        this.focusCategoryService = focusCategoryService;
+
     }
 
     // ==================== SLUG GENERATION ====================
@@ -518,9 +517,6 @@ public class CategoryServiceImpl implements CategoryService {
 
         int offset = page * size;
         UUID viewerId = UUID.fromString(viewerContext.getUserId());
-        boolean isAdmin = viewerContext.isAdmin();
-        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-        boolean isVerified = viewerContext.isVerified();
 
         String effectiveSearch = (search == null || search.isBlank()) ? null : search.trim();
 
@@ -535,7 +531,6 @@ public class CategoryServiceImpl implements CategoryService {
 
         Flux<CategoryEntity> categoriesFlux = categoryRepository.findAllCategoriesPaginated(
                 viewerId,
-                isAdmin, isModeratorOrAdmin, isVerified,
                 tagId, parentCategoryId,
                 effectiveIsParent, isActive, isFocused,
                 effectiveSearch,
@@ -545,7 +540,6 @@ public class CategoryServiceImpl implements CategoryService {
 
         Mono<Long> totalCount = categoryRepository.countAllCategoriesWithFilters(
                 viewerId,
-                isAdmin, isModeratorOrAdmin, isVerified,
                 tagId, parentCategoryId,
                 effectiveIsParent, isActive, isFocused,
                 effectiveSearch);
@@ -593,23 +587,31 @@ public class CategoryServiceImpl implements CategoryService {
                         category.getParentCategoryId(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
                 ).defaultIfEmpty(CategoryProjection.EMPTY),
 
-                focusCategoryService.isCategoryFocused(category.getId(), viewerContext),
+                focusCategoryRepository.existsVisibleByUserIdAndCategoryId(category.getId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified),
 
-                categoryTagRepository.findByCategoryId(category.getId()).collectList(),
+                categoryTagRepository.findByCategoryId(category.getId()).collectList().defaultIfEmpty(List.of()),
 
-                threadRepository.countActiveThreadsByCategory(category.getId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                threadRepository.countActiveThreadsByCategory(category.getId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified),
+
+                categoryRepository.isCategoryVisible(category.getId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
 
         ).map(tuple -> {
             CategoryProjection parentCategory = tuple.getT1();
+
             Boolean isFocused = tuple.getT2();
+
             List<CategoryTagDetails> tags = tuple.getT3().stream()
                     .map(CategoryTagEntity::toCategoryTagDetails)
                     .toList();
+
             Long threadCount = tuple.getT4();
+
+            Boolean isCategoryVisible = tuple.getT5();
+
 
             CategoryDetails parentCategoryDetails = parentCategory.id() != null ? parentCategory.toCategoryDetails() : CategoryDetails.defaultCategory();
 
-            return mapCategoryResponse(category, parentCategoryDetails, tags, isFocused, threadCount);
+            return mapCategoryResponse(category, parentCategoryDetails, tags, isFocused, threadCount, isCategoryVisible);
         });
     }
 
@@ -629,21 +631,10 @@ public class CategoryServiceImpl implements CategoryService {
             ));
         }
 
-        UUID viewerId = null;
-        boolean isAdmin = false;
-        boolean isModeratorOrAdmin = false;
-        boolean isVerified = false;
-
-        if(viewerContext != null && viewerContext.getUserId() != null){
-            try{
-                viewerId = UUID.fromString(viewerContext.getUserId());
-                isAdmin = viewerContext.isAdmin();
-                isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-                isVerified = viewerContext.isVerified();
-            } catch (IllegalArgumentException e){
-                log.error("Failed to parse viewer keycloak UUID string from context: {}", viewerContext.getUserId());
-            }
-        }
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
 
         List<UUID> categoryIds = categories.stream()
                 .map(CategoryEntity::getId)
@@ -658,37 +649,52 @@ public class CategoryServiceImpl implements CategoryService {
                 .toList();
 
         // Batch fetch parent categories
-        Mono<Map<UUID, CategoryProjection>> parentCategoriesMap = categoryRepository
-                .findCategoryProjectionsByIds(
-                        parentCategoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
-                )
-                .collectMap(CategoryProjection::id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, CategoryProjection>> parentCategoriesMono = parentCategoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : categoryRepository
+                    .findCategoryProjectionsByIds(
+                            parentCategoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                    )
+                    .collectMap(CategoryProjection::id);
 
         // Batch fetch category tags for all categories
         Mono<List<CategoryTagWithCategoryId>> flatTagsListMono = categoryTagRepository
                 .findTagsByCategoryId(categoryIds)
-                .collectList();
+                .collectList()
+                .defaultIfEmpty(List.of());
 
         // Batch fetch focus status for all categories (if user authenticated)
-        Mono<Set<UUID>> focusedSet = Mono.just(Set.of());
-        if(viewerId != null){
-            focusedSet = focusCategoryRepository.findFocusCategoryIds(viewerId, categoryIds)
+        Mono<Set<UUID>> focusedSet = categoryIds.isEmpty()
+                ? Mono.just(Set.of())
+                : focusCategoryRepository.findFocusCategoryIds(viewerId, categoryIds)
                     .collect(Collectors.toSet())
                     .defaultIfEmpty(Set.of());
-        }
 
         // Batch fetch thread counts for categories
-        Mono<Map<UUID, Long>> threadCountsMap = threadRepository.findVisibleThreadCountsByCategoryIds(categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+        Mono<Map<UUID, Long>> threadCountsMono = categoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : threadRepository.findVisibleThreadCountsByCategoryIds(categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
                 .collectMap(ThreadCountRecord::category_id, ThreadCountRecord::count)
-                .defaultIfEmpty(new HashMap<>());
+                  .defaultIfEmpty(Map.of());
 
-        return Mono.zip(parentCategoriesMap, flatTagsListMono, focusedSet, threadCountsMap)
+        // Batch fetch visibility status
+        Mono<Map<UUID, Boolean>> categoryVisibilityMono = categoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : categoryRepository.checkCategoryVisibilityBatch(
+                        categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                ).collectMap(CategoryVisibilityRecord::category_id, CategoryVisibilityRecord::visible);
+
+        return Mono.zip(parentCategoriesMono, flatTagsListMono, focusedSet, threadCountsMono, categoryVisibilityMono)
                 .map(tuple -> {
                     Map<UUID,  CategoryProjection> parentCategories = tuple.getT1();
+
                     List<CategoryTagWithCategoryId> flatTagsList = tuple.getT2();
+
                     Set<UUID> focusIds = tuple.getT3();
+
                     Map<UUID, Long> threadCounts = tuple.getT4();
+
+                    Map<UUID, Boolean> categoryVisibilityMap = tuple.getT5();
 
                     Map<UUID, List<CategoryTagDetails>> tagsByCategory = flatTagsList.stream()
                             .collect(Collectors.groupingBy(
@@ -700,7 +706,11 @@ public class CategoryServiceImpl implements CategoryService {
 
                     List<CategoryResponse> responses = categories.stream()
                         .map(category -> {
-                            CategoryProjection parentCategory = parentCategories.getOrDefault(category.getParentCategoryId(), null);
+                            UUID parentCategoryId = category.getParentCategoryId();
+
+                            CategoryProjection parentCategory = parentCategoryId != null
+                                ? parentCategories.getOrDefault(parentCategoryId, null)
+                                : null;
 
 
                             CategoryDetails parentCategoryDetails = parentCategory != null ? parentCategory.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
@@ -713,7 +723,9 @@ public class CategoryServiceImpl implements CategoryService {
 
                             Long threadCount = threadCounts.getOrDefault(category.getId(), 0L);
 
-                            return mapCategoryResponse(category, parentCategoryDetails,  tags, isFocused, threadCount);
+                            Boolean isCategoryVisible = categoryVisibilityMap.getOrDefault(category.getId(), null);
+
+                            return mapCategoryResponse(category, parentCategoryDetails,  tags, isFocused, threadCount, isCategoryVisible);
                         })
                         .toList();
 
@@ -731,7 +743,20 @@ public class CategoryServiceImpl implements CategoryService {
             CategoryDetails parentCategory,
             List<CategoryTagDetails> tags,
             Boolean isFocused,
-            Long threadCount) {
+            Long threadCount,
+            Boolean isCategoryVisible) {
+
+        EnumDetailResponse contentWarningTypeDetail = category.getContentWarningType().toDetail();
+
+        if(!Boolean.TRUE.equals(isCategoryVisible)){
+            return CategoryResponse.builder()
+                    .id(category.getId())
+                    .name("[Content Unavailable]")
+                    .canView(false)
+                    .build();
+        }
+
+
         return CategoryResponse.builder()
                 .id(category.getId())
                 .name(category.getName())
@@ -739,7 +764,7 @@ public class CategoryServiceImpl implements CategoryService {
                 .description(category.getDescription())
                 .colorTheme(category.getColorTheme())
                 .parentCategory(parentCategory)
-                .contentWarningType(category.getContentWarningType())
+                .contentWarningType(contentWarningTypeDetail)
                 .contentWarningCustomText(category.getContentWarningCustomText())
                 .sortOrder(category.getSortOrder())
                 .isActive(category.getIsActive())
@@ -749,6 +774,7 @@ public class CategoryServiceImpl implements CategoryService {
                 .isFocused(isFocused)
                 .tags(tags)
                 .threadCount(threadCount)
+                .canView(true)
                 .build();
     }
 
@@ -759,13 +785,23 @@ public class CategoryServiceImpl implements CategoryService {
     ) {}
 
     private FilterMetadata<CategoryFilterDto> buildCategoryFilters(EnrichedCategoryData data){
-        // Build tag options
+        // Restrict filter aggregation strictly to visible categories
+        Set<UUID> visibleCategoryIds = data.responses().stream()
+                .filter(CategoryResponse::getCanView)
+                .map(CategoryResponse::getId)
+                .collect(Collectors.toSet());
+
+        List<CategoryEntity> visibleCategories = data.categories().stream()
+                .filter(category -> visibleCategoryIds.contains(category.getId()))
+                .toList();
+
+        // Build tag options using visible categories only
         Map<UUID, List<CategoryTagWithCategoryId>> tagsByCategory = data.flatTags().stream()
                 .collect(Collectors.groupingBy(CategoryTagWithCategoryId::category_id));
 
         // Count categories per tag
         Map<UUID, Set<UUID>> tagToCategories = new HashMap<>();
-        for (CategoryEntity category : data.categories()){
+        for (CategoryEntity category : visibleCategories){
             UUID categoryId = category.getId();
             List<CategoryTagWithCategoryId> tags = tagsByCategory.getOrDefault(categoryId, List.of());
 
@@ -789,14 +825,15 @@ public class CategoryServiceImpl implements CategoryService {
                         tag.slug(),
                         (long) tagToCategories.getOrDefault(tag.id(), Set.of()).size()
                 ))
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
-        // Build parent options
-        List<FilterOption> parentOptions = data.categories().stream()
+        // Build parent options using visible categories only
+        List<FilterOption> parentOptions = visibleCategories.stream()
                 .filter(CategoryEntity::isParent)
                 .map(parent -> {
-                    long count = data.categories().stream()
+                    long count = visibleCategories.stream()
                             .filter(category -> parent.getId().equals(category.getParentCategoryId()))
                             .count();
 

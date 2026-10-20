@@ -22,4 +22,6 @@ public class FocusCategoryResponse {
 
     private Integer threadCount; // How many threads in this category
 
+    private Boolean canView;
+
 }

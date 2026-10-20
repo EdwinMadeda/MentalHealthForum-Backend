@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryTagResponse;
@@ -31,15 +32,15 @@ public class ThreadResponse {
 
     // Thread subject attributes
     private String title;
-    private ThreadType threadType;
-    private ThreadStatus threadStatus;
-    private ContentWarningType contentWarningType;
+    private EnumDetailResponse threadType;
+    private EnumDetailResponse threadStatus;
+    private EnumDetailResponse contentWarningType;
     private String contentWarningCustomText;
 
-    private boolean isSticky;
-    private boolean isFeatured;
-    private boolean isBookmarked;
-    private boolean isWatched;
+    private Boolean isSticky;
+    private Boolean isFeatured;
+    private Boolean isBookmarked;
+    private Boolean isWatched;
 
     private Integer bookmarkCount;
     private Integer postCount;
@@ -65,5 +66,7 @@ public class ThreadResponse {
     private Instant createdAt;
     private Instant updatedAt;
     private Instant lastActivityAt;
+
+    private Boolean canView;
 
 }

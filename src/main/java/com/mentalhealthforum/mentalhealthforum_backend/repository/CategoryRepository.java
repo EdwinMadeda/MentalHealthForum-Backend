@@ -120,7 +120,6 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
     
             AND (:isActive IS NULL OR c.is_active = :isActive)
     
-            AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
     
             -- Tag filter using centralised tags
             AND (:tagId IS NULL OR EXISTS (
@@ -166,9 +165,6 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
     """)
     Flux<CategoryEntity> findAllCategoriesPaginated(
             @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("tagId") UUID tagId,
             @Param("parentCategoryId") UUID parentCategoryId,
             @Param("isParent") Boolean isParent,
@@ -199,7 +195,6 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
 
         AND (:isActive IS NULL OR c.is_active = :isActive)
     
-        AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
     
         -- Tag filter using centralised tags
         AND (:tagId IS NULL OR EXISTS (
@@ -221,9 +216,6 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
     """)
     Mono<Long> countAllCategoriesWithFilters(
             @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("tagId") UUID tagId,
             @Param("parentCategoryId") UUID parentCategoryId,
             @Param("isParent") Boolean isParent,
@@ -235,33 +227,8 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
 
 
     /**
-     * Batch fetch categories by IDs
+     * Methods for enriching responses
      */
-    @Query("SELECT * FROM forum_categories WHERE id IN (:ids)")
-    Flux<CategoryEntity> findCategoriesByIds(@Param("ids") List<UUID> ids);
-
-    @Query("""
-        SELECT c.id AS category_id,
-            category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS visible
-            FROM forum_categories c
-            WHERE c.id IN (:categoryIds)
-    """)
-    Flux<CategoryVisibilityRecord> checkCategoryVisibilityBatch(
-            @Param("categoryIds") List<UUID> categoryIds,
-            @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified
-    );
-
-    @Query("SELECT category_is_visible(:id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)")
-    Mono<Boolean> isCategoryVisible(
-            @Param("id") UUID id,
-            @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified
-    );
 
     @Query("""
             SELECT c.id,
@@ -270,7 +237,7 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
                    c.description,
                    c.color_theme,
                    c.content_warning_type,
-                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view,
+                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
             
                    p.id AS parent_id,
                    p.name AS parent_name,
@@ -296,7 +263,7 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
                    c.description,
                    c.color_theme,
                    c.content_warning_type,
-                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view,
+                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
             
                    p.id AS parent_id,
                    p.name AS parent_name,
@@ -308,6 +275,29 @@ public interface CategoryRepository extends R2dbcRepository<CategoryEntity, UUID
             WHERE c.id IN (:categoryIds)
             """)
     Flux<CategoryProjection> findCategoryProjectionsByIds(
+            @Param("categoryIds") List<UUID> categoryIds,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
+
+    @Query("SELECT category_is_visible(:id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)")
+    Mono<Boolean> isCategoryVisible(
+            @Param("id") UUID id,
+            @Param("viewerId") UUID viewerId,
+            @Param("isAdmin") boolean isAdmin,
+            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
+            @Param("isVerified") boolean isVerified
+    );
+
+    @Query("""
+        SELECT c.id AS category_id,
+            category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS visible
+            FROM forum_categories c
+            WHERE c.id IN (:categoryIds)
+    """)
+    Flux<CategoryVisibilityRecord> checkCategoryVisibilityBatch(
             @Param("categoryIds") List<UUID> categoryIds,
             @Param("viewerId") UUID viewerId,
             @Param("isAdmin") boolean isAdmin,

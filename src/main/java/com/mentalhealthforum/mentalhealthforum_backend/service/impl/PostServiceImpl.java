@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
@@ -376,11 +377,6 @@ public class PostServiceImpl implements PostService {
 
         int offset = page * size;
 
-        UUID viewerId = UUID.fromString(viewerContext.getUserId());
-        boolean isAdmin = viewerContext.isAdmin();
-        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-        boolean isVerified = viewerContext.isVerified();
-
         String effectivePostType = (postType == null) ? null : postType.name();
         String effectiveSearch = (search == null || search.isBlank()) ? null : search.trim();
 
@@ -390,8 +386,6 @@ public class PostServiceImpl implements PostService {
         // Note: flaggedForReview is not currently used as a filter in the service
 
         return postRepository.findPostsPaginated(
-                        viewerId,
-                        isAdmin, isModeratorOrAdmin, isVerified,
                         threadId, authorId, parentPostId,
                         effectivePostType, hasContentWarning, isDeleted, false,
                         effectiveSearch,
@@ -399,8 +393,6 @@ public class PostServiceImpl implements PostService {
                         size, offset)
                 .collectList()
                 .zipWith(postRepository.countPostsWithFilters(
-                        viewerId,
-                        isAdmin, isModeratorOrAdmin, isVerified,
                         threadId, authorId, parentPostId,
                         effectivePostType, hasContentWarning, isDeleted, false,
                         effectiveSearch))
@@ -495,12 +487,14 @@ public class PostServiceImpl implements PostService {
                 ? threadRepository.findThreadProjectionById(
                         post.getThreadId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
                     )
+                  .defaultIfEmpty(ThreadProjection.EMPTY)
                 : Mono.just(ThreadProjection.EMPTY);
 
         Mono<PostProjection> parentPostMono = post.getParentPostId() != null
                 ? postRepository.findPostProjectionById(
                         post.getParentPostId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified
                     )
+                  .defaultIfEmpty(PostProjection.EMPTY)
                 : Mono.just(PostProjection.EMPTY);
 
         // Get all userId maps
@@ -510,12 +504,13 @@ public class PostServiceImpl implements PostService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(
-                        allUserIds, viewerId, isAdmin, isModeratorOrAdmin
-                )
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> usersMap = allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(
+                            allUserIds, viewerId, isAdmin, isModeratorOrAdmin
+                    )
+                    .collectMap(UserProjection::keycloak_id);
 
         return Mono.zip(
                 threadMono,
@@ -526,24 +521,33 @@ public class PostServiceImpl implements PostService {
 
         ).map(tuple -> {
                 ThreadProjection thread = tuple.getT1();
+
                 PostProjection parentPost = tuple.getT2();
+
                 Map<UUID, UserProjection> users = tuple.getT3();
+
 
                 UserProjection author = users.getOrDefault(post.getAuthorId(), null);
 
                 UserProjection editor = users.getOrDefault(post.getEditedByUserId(), null);
 
-            ThreadDetails threadDetails = thread.toThreadDetails();
 
-            PostDetails parentPostDetails = parentPost.toPostDetails();
+
+            ThreadDetails threadDetails = thread.thread_id() != null ?  thread.toThreadDetails(viewerContext) : ThreadDetails.defaultThread();
+
+            Boolean isCategoryVisible = thread.thread_id() != null && Boolean.TRUE.equals(thread.is_category_visible());
+
+            PostDetails parentPostDetails = parentPost.post_id() != null ?  parentPost.toPostDetails(viewerContext) : null;
 
             UserDetails authorDetails = author != null ?
-                    author.toAnonymousUserDetails(post.getIsAnonymous(), post.getAnonymousIdentifier())
+                    author.toAnonymousUserDetails(post.getIsAnonymous(), post.getAnonymousIdentifier(), viewerContext)
                     : UserDetails.defaultUser();
 
-            UserDetails editorDetails = editor != null? editor.toUserDetails() : null;
+            UserDetails editorDetails = editor != null? editor.toUserDetails(viewerContext) : null;
 
-                return mapResponseWithData(post, threadDetails, parentPostDetails, authorDetails, editorDetails);
+            return  mapResponseWithData(post, threadDetails, parentPostDetails, authorDetails, editorDetails, isCategoryVisible);
+
+
         });
 
     }
@@ -583,16 +587,18 @@ public class PostServiceImpl implements PostService {
                 .toList();
 
         // Batch fetch all threads
-        Mono<Map<UUID, ThreadProjection>> threadsMap = threadRepository
-                .findThreadProjectionsByIds(threadIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
-                .collectMap(ThreadProjection::thread_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, ThreadProjection>> threadsMap = threadIds.isEmpty()
+                ? Mono.just(Map.of())
+                : threadRepository
+                    .findThreadProjectionsByIds(threadIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                    .collectMap(ThreadProjection::thread_id);
 
         // Batch fetch all parent posts
-        Mono<Map<UUID, PostProjection>> parentPostsMap = postRepository
+        Mono<Map<UUID, PostProjection>> parentPostsMap = parentPostIds.isEmpty()
+                ? Mono.just(Map.of())
+                : postRepository
                 .findPostProjectionsByIds(parentPostIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
-                .collectMap(PostProjection::post_id)
-                .defaultIfEmpty(new HashMap<>());
+                .collectMap(PostProjection::post_id);
 
 
         List<UUID> allUserIds = posts.stream()
@@ -602,15 +608,18 @@ public class PostServiceImpl implements PostService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
+        Mono<Map<UUID, UserProjection>> usersMap = allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
                 .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+                .collectMap(UserProjection::keycloak_id);
 
         return Mono.zip(threadsMap, parentPostsMap, usersMap)
                 .map(tuple -> {
                     Map<UUID, ThreadProjection> threads = tuple.getT1();
+
                     Map<UUID, PostProjection> parentPosts = tuple.getT2();
+
                     Map<UUID, UserProjection> users =  tuple.getT3();
 
                     List<PostResponse> responses = posts.stream()
@@ -625,15 +634,18 @@ public class PostServiceImpl implements PostService {
                                 UserProjection editor = users.getOrDefault(post.getEditedByUserId(), null);
 
 
-                                ThreadDetails threadDetails = thread != null? thread.toMinimalThreadDetails() : ThreadDetails.defaultThread();
+                                ThreadDetails threadDetails = thread != null? thread.toMinimalThreadDetails(viewerContext) : ThreadDetails.defaultThread();
+
+                                Boolean isCategoryVisible = thread != null && Boolean.TRUE.equals(thread.is_category_visible());
 
                                 PostDetails parentPostDetails = parentPost != null? parentPost.toMinimalPostDetails() : null;
 
-                                UserDetails authorDetails = author != null? author.toAnonymousMinimalUserDetails(post.getIsAnonymous(), post.getAnonymousIdentifier()) : UserDetails.defaultUser();
+                                UserDetails authorDetails = author != null? author.toAnonymousMinimalUserDetails(post.getIsAnonymous(), post.getAnonymousIdentifier(), viewerContext) : UserDetails.defaultUser();
 
-                                UserDetails editorDetails = editor != null? editor.toMinimalUserDetails() : null;
+                                UserDetails editorDetails = editor != null? editor.toMinimalUserDetails(viewerContext) : null;
 
-                                return mapResponseWithData(post, threadDetails, parentPostDetails, authorDetails, editorDetails);
+
+                                return mapResponseWithData(post, threadDetails, parentPostDetails, authorDetails, editorDetails, isCategoryVisible);
                             })
                             .toList();
 
@@ -643,6 +655,7 @@ public class PostServiceImpl implements PostService {
                             users,
                             threads
                     );
+
                 });
 
     }
@@ -656,8 +669,19 @@ public class PostServiceImpl implements PostService {
         ThreadDetails threadDetails,
         PostDetails parentPostDetails,
         UserDetails authorDetails,
-        UserDetails editorDetails
+        UserDetails editorDetails,
+        Boolean isCategoryVisible
     ) {
+
+        EnumDetailResponse contentWarningTypeDetail = post.getContentWarningType().toDetail();
+
+        if (!Boolean.TRUE.equals(isCategoryVisible)) {
+            return PostResponse.builder()
+                    .id(post.getId())
+                    .content("[Content Unavailable]")
+                    .canView(false)
+                    .build();
+        }
 
         return PostResponse.builder()
                 .id(post.getId())
@@ -672,14 +696,14 @@ public class PostServiceImpl implements PostService {
                 .content(post.getContent())
                 .wordCount(post.getWordCount())
 
-                .contentWarningType(post.getContentWarningType())
+                .contentWarningType(contentWarningTypeDetail)
                 .contentWarningCustomText(post.getContentWarningCustomText())
 
                 .isFlaggedForReview(false)
                 .isEdited(post.getIsEdited())
                 .editReason(post.getEditReasonType())
                 .editReasonCustomText(post.getEditReasonCustomText())
-                // .editedAt(post.getEditedAt()) // missing. Should be included in the entity
+                //.editedAt(post.getEditedAt()) // missing. Should be included in the entity
                 .editedBy(editorDetails)
 
                 .isAnonymous(post.getIsAnonymous())
@@ -689,6 +713,8 @@ public class PostServiceImpl implements PostService {
 
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
+
+                .canView(true)
                 .build();
     }
 
@@ -704,17 +730,36 @@ public class PostServiceImpl implements PostService {
      * Builds filter metadata from enriched post data.
      */
     private FilterMetadata<PostFilterDto> buildPostFilters(EnrichedPostData data){
+        // Restrict filter building strictly to visible posts based on parent thread category visibility
+        List<PostEntity> visiblePosts = data.posts.stream()
+                .filter(post -> {
+                    ThreadProjection thread = data.threads.get(post.getThreadId());
+                    return thread != null && Boolean.TRUE.equals(thread.is_category_visible());
+                })
+                .toList();
+
         // Build author options
-        Map<UUID, Long> authorCounts = data.posts.stream()
+        Map<UUID, Long> authorCounts = visiblePosts.stream()
+                .filter(post -> !Boolean.TRUE.equals(post.getIsAnonymous()))
+                // .filter(post -> post.getAuthorId() != null)
                 .collect(Collectors.groupingBy(
                         PostEntity::getAuthorId,
                         Collectors.counting()
                 ));
 
-        List<FilterOption> authorOptions = data.users.entrySet().stream()
+        // Get a unique map of author ID to a representative author
+        Map<UUID, UserProjection> uniqueAuthors = data.users.entrySet().stream()
+                .filter(entry -> authorCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+            List<FilterOption> authorOptions = uniqueAuthors.entrySet().stream()
                 .map(entry -> {
                     UUID authorId = entry.getKey();
-                    UserDetails author = entry.getValue().toUserDetails();
+                    UserDetails author = entry.getValue().toUserDetails(null);
                     long count = authorCounts.getOrDefault(authorId, 0L);
                     return FilterOption.ofUser(
                             authorId,
@@ -724,21 +769,22 @@ public class PostServiceImpl implements PostService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
         // Build thread options
-        Map<UUID, Long> threadCounts = data.posts.stream()
+        Map<UUID, Long> threadCounts = visiblePosts.stream()
+                // .filter(post -> post.getThreadId() != null)
                 .collect(Collectors.groupingBy(
                         PostEntity::getThreadId,
                         Collectors.counting()
                 ));
 
         List<FilterOption> threadOptions = data.threads.entrySet().stream()
+                .filter(entry -> threadCounts.containsKey(entry.getKey()))
                 .map(entry -> {
                     UUID threadId = entry.getKey();
-                    ThreadDetails thread = entry.getValue().toThreadDetails();
+                    ThreadDetails thread = entry.getValue().toThreadDetails(null);
                     long count = threadCounts.getOrDefault(threadId, 0L);
                     return FilterOption.ofEntity(
                         threadId,
@@ -747,12 +793,13 @@ public class PostServiceImpl implements PostService {
                         count
                     );
                 })
+                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
 
         // Build post type options
-        Map<PostType, Long> postTypeCounts = data.posts.stream()
+        Map<PostType, Long> postTypeCounts = visiblePosts.stream()
                 .map(PostEntity::getPostType)
                 .filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(
@@ -764,8 +811,8 @@ public class PostServiceImpl implements PostService {
                 .map(postType -> FilterOption.ofEnum(
                         postType.getDisplayName(),
                         postType.name(),
-                        postTypeCounts.getOrDefault(postType, 0L)
-                ))
+                        postType.getDescription(),
+                        postTypeCounts.getOrDefault(postType, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 

@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ContentWarningType;
@@ -34,11 +35,11 @@ public class PostResponse {
     private String content;
     private Integer wordCount;
 
-    private ContentWarningType contentWarningType;
+    private EnumDetailResponse contentWarningType;
     private String contentWarningCustomText;
 
-    private boolean isFlaggedForReview;
-    private boolean isEdited;
+    private Boolean isFlaggedForReview;
+    private Boolean isEdited;
     private EditReason editReason;
     private String editReasonCustomText;
     private Instant editedAt;
@@ -46,12 +47,14 @@ public class PostResponse {
     private UserDetails editedBy;
 
 
-    private boolean isAnonymous;
-    private boolean isDeleted;
+    private Boolean isAnonymous;
+    private Boolean isDeleted;
 
     private Integer reactionCount;
 
     private Instant createdAt;
     private Instant updatedAt;
+
+    Boolean canView;
 
 }

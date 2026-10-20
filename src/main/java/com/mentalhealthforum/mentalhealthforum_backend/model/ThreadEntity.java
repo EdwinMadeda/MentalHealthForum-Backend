@@ -1,6 +1,5 @@
 package com.mentalhealthforum.mentalhealthforum_backend.model;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadSettings;
@@ -125,25 +124,6 @@ public class ThreadEntity {
     }
 
     // ==================== HELPER METHODS ====================
-
-    public ThreadDetails toThreadDetails(){
-        return ThreadDetails.builder()
-                .id(this.id)
-                .title(this.title)
-                .threadType(this.threadType)
-                .threadStatus(this.threadStatus)
-                .postCount(this.postCount)
-                .viewCount(this.viewCount)
-                .lastActivityAt(this.lastActivityAt)
-                .contentWarningType(this.contentWarningType)
-                .isSticky(this.isSticky)
-                .isFeatured(this.isFeatured)
-                // .isOpen(this.isOpen())   // PRIVACY/DESIGN: deferred
-                .build();
-    }
-
-
-
 
     public boolean isOpen(){return threadStatus == ThreadStatus.OPEN && !isDeleted;}
 

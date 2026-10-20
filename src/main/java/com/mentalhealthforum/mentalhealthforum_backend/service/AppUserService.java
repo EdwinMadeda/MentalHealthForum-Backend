@@ -9,6 +9,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.RealmRole;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.AppUserSortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InsufficientPermissionException;
+import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import reactor.core.publisher.Mono;
 
 import java.util.UUID;
@@ -27,11 +28,11 @@ public interface AppUserService {
      * or updating an existing one in the local database.
      *
      * @param keycloakUserDto The Keycloak user data transfer object containing user details.
-     * @param viewerContext Context of the viewer making the request, used for privacy-aware mapping.
-     *                      May be null for system operations (e.g., user registration).
+     * @param viewerContext   Context of the viewer making the request, used for privacy-aware mapping.
+     *                        May be null for system operations (e.g., user registration).
      * @return Mono of the created or updated user profile response.
      */
-    Mono<UserResponse> syncUserViaAdminClient(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext);
+    Mono<AppUserEntity> syncUserViaAdminClient(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext);
 
     /**
      * @deprecated Use {@link #syncUserViaAdminClient(KeycloakUserDto, ViewerContext)} instead.
@@ -54,6 +55,8 @@ public interface AppUserService {
      * @return Mono of the user profile response, with privacy rules applied and 'isSelf' flag set.
      */
     Mono<UserResponse> getAppUserWithContext(String userId, ViewerContext viewerContext);
+
+    Mono<UserResponse> getAppUserWithContext(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext);
 
     /**
      * Retrieves a paginated list of all users in the system.

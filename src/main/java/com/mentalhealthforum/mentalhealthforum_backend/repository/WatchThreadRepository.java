@@ -89,11 +89,22 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                t.is_featured,
                t.is_deleted,
                t.category_id,
-               t.creator_id,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
+    
+                -- Creator (for the thread)
+               u.id AS creator_id,
+               u.first_name AS creator_first_name,
+               u.last_name AS creator_avatar_url,
+               u.username AS creator_username,
+               u.display_name AS creator_display_name,
+               u.avatar_url AS creator_vatar_url,
+               u.last_active_at AS creator_last_active_at,
+               profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS creator_is_visible
+    
         FROM watch_threads wt
         INNER JOIN forum_threads t ON wt.thread_id = t.id
         INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users u ON t.creator_id = u.keycloak_id
         WHERE wt.id = :watchId AND wt.user_id = :viewerId
         AND t.is_deleted = false
     """)
@@ -121,11 +132,22 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                t.is_featured,
                t.is_deleted,
                t.category_id,
-               t.creator_id,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
+    
+                 -- Creator (for the thread)
+               u.id AS creator_id,
+               u.first_name AS creator_first_name,
+               u.last_name AS creator_avatar_url,
+               u.username AS creator_username,
+               u.display_name AS creator_display_name,
+               u.avatar_url AS creator_vatar_url,
+               u.last_active_at AS creator_last_active_at,
+               profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS creator_is_visible
+    
         FROM watch_threads wt
         INNER JOIN forum_threads t ON wt.thread_id = t.id
         INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users u ON t.creator_id = u.keycloak_id
         WHERE wt.user_id = :viewerId
             AND t.is_deleted = false
 
@@ -135,9 +157,6 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                         @@ websearch_to_tsquery('public.english_unaccent', :search)
                     OR public.unaccent_immutable(t.title) % public.unaccent_immutable(:search)
             )
-    
-            -- Category visibility
-            AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
     
             AND (:notificationEnabled IS NULL OR wt.notification_enabled = :notificationEnabled)
             AND (:categoryId IS NULL OR t.category_id = :categoryId)
@@ -220,9 +239,6 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                     OR public.unaccent_immutable(t.title) % public.unaccent_immutable(:search)
             )
     
-            -- Category visibility
-            AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
-    
             AND (:notificationEnabled IS NULL OR wt.notification_enabled = :notificationEnabled)
             AND (:categoryId IS NULL OR t.category_id = :categoryId)
             AND (:creatorId IS NULL OR t.creator_id = :creatorId)
@@ -243,11 +259,8 @@ public interface WatchThreadRepository extends R2dbcRepository<WatchThreadEntity
                     ))
                 )
     """)
-    Mono<Long> countByUserIdWithFilters(
+    Mono<Long> countPaginatedByUserIdWithFilters(
             @Param("viewerId") UUID viewerId,
-            @Param("isAdmin") boolean isAdmin,
-            @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-            @Param("isVerified") boolean isVerified,
             @Param("categoryId") UUID categoryId,
             @Param("creatorId") UUID creatorId,
             @Param("threadType") String threadType,

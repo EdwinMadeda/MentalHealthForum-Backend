@@ -1,11 +1,47 @@
 package com.mentalhealthforum.mentalhealthforum_backend.enums;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
+import lombok.Getter;
+
 /**
- * Defines the visibility levels for user profiles on the forum, mapping to the profile_visibility_enum in PostgreSQL.
- * This is used for R2DBC mapping of the 'profile_visibility' column.
+ * Governs evaluation rules for profile attribute projections and post-level ownership cards.
+
+ * Access Evaluation Rules:
+ * - MEMBERS_ONLY: Evaluated against SecurityContext authentication state.
+ * - CONNECTED_ONLY: Requires an ACCEPTED row in the connections table between viewing user and profile owner.
+ * - PRIVATE: Restricts response payload fields exclusively to self-query (isSelf = true) or admin authorization overrides.
  */
+@Getter
 public enum ProfileVisibility {
-    MEMBERS_ONLY,  // Default: Only logged-in members can see
-    CONNECTED_ONLY,    // Only connected members can see full details
-    PRIVATE        // Only user themselves (or admins)
+
+    MEMBERS_ONLY(
+            "Community Members",
+                    "Profile details are visible to authenticated community members."
+    ),
+    CONNECTED_ONLY(
+            "Connections Only",
+                    "Full profile details are restricted exclusively to established connections."
+    ),
+    PRIVATE(
+            "Private",
+                    "Only basic Profile details are available for public view."
+    );
+
+    private final String displayName;
+    private final String description;
+
+    ProfileVisibility(String displayName, String description) {
+        this.displayName = displayName;
+        this.description = description;
+    }
+
+
+    public EnumDetailResponse toDetail(){
+        return EnumDetailResponse.builder()
+                .name(this.name())
+                .displayName(this.displayName)
+                .description(this.description)
+                .build();
+    }
+
 }

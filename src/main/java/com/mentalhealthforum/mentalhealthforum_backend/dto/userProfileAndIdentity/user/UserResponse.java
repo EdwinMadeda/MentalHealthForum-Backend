@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.timezone.TimezoneDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.AccountStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
@@ -8,6 +9,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.RealmRole;
 import lombok.*;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -39,7 +41,7 @@ public class UserResponse {
     private String timezone;  // Just the ID (e.g., "Mexico/BajaSur")
     private TimezoneDetails timezoneDetails;  // Full details (displayName, offset, region)
     private String language;
-    private ProfileVisibility profileVisibility;
+    private EnumDetailResponse profileVisibility;
 
     // --- Engagement Metrics ---
     private Integer postsCount;
@@ -47,13 +49,13 @@ public class UserResponse {
     private Instant lastActiveAt;
     private Instant lastPostedAt;
     private Instant lastLoginAt;
-    private AccountStatus accountStatus;
+    private EnumDetailResponse accountStatus;
     private Boolean isActive;
     private Boolean isEnabled;
 
     // --- Cached Keycloak Data (UI Context) ---
-    private RealmRole[] roles;
-    private GroupPath[] groups;
+    private List<EnumDetailResponse> roles;
+    private List<EnumDetailResponse> groups;
 
     private Boolean isConnected;
 
@@ -71,8 +73,8 @@ public class UserResponse {
             Instant lastActiveAt,
             Instant lastPostedAt,
             Boolean isActive,
-            RealmRole[] roles,
-            GroupPath[] groups
+            List<EnumDetailResponse> roles,
+            List<EnumDetailResponse> groups
             ) {
         this.userId = userId;
         this.dateJoined = dateJoined;
@@ -89,6 +91,5 @@ public class UserResponse {
         // NO NULL SETTING HERE - fields remain uninitialized (null by default)
         // Privacy enforcement happens in the mapper, not here
     }
-
 
 }

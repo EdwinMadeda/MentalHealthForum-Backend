@@ -8,16 +8,15 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadat
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.SortOption;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryProjection;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged.CategoryVisibilityRecord;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ErrorCode;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.FocusCategorySortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.ApiException;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
 import com.mentalhealthforum.mentalhealthforum_backend.model.FocusCategoryEntity;
-import com.mentalhealthforum.mentalhealthforum_backend.model.CategoryEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.FocusCategoryRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.CategoryRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.ThreadRepository;
-import com.mentalhealthforum.mentalhealthforum_backend.service.CategoryService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.FocusCategoryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,8 +26,6 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.*;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Service
 public class FocusCategoryServiceImpl implements FocusCategoryService {
@@ -37,19 +34,16 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
 
     private final TransactionalOperator transactionalOperator;
     private final FocusCategoryRepository focusCategoryRepository;
-    private final CategoryService categoryService;
     private final CategoryRepository categoryRepository;
     private final ThreadRepository threadRepository;
 
     public FocusCategoryServiceImpl(
             TransactionalOperator transactionalOperator,
             FocusCategoryRepository focusCategoryRepository,
-            CategoryService categoryService,
             CategoryRepository categoryRepository,
             ThreadRepository threadRepository) {
         this.transactionalOperator = transactionalOperator;
         this.focusCategoryRepository = focusCategoryRepository;
-        this.categoryService = categoryService;
         this.categoryRepository = categoryRepository;
         this.threadRepository = threadRepository;
     }
@@ -81,7 +75,7 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
         boolean isVerified = viewerContext.isVerified();
 
-        return focusCategoryRepository.existsVisibleByUserIdAndCategoryId(userId, categoryId, isAdmin, isModeratorOrAdmin, isVerified);
+        return focusCategoryRepository.existsVisibleByUserIdAndCategoryId(categoryId, userId, isAdmin, isModeratorOrAdmin, isVerified);
 
     }
 
@@ -102,9 +96,6 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
         int offset = page * size;
 
         UUID viewerId = UUID.fromString(viewerContext.getUserId());
-        boolean isAdmin = viewerContext.isAdmin();
-        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-        boolean isVerified = viewerContext.isVerified();
 
         String effectiveSearch = (search == null || search.isBlank())? null : search.trim();
 
@@ -113,15 +104,13 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
 
         return focusCategoryRepository.findPaginatedByUserId(
                         viewerId,
-                        isAdmin, isModeratorOrAdmin, isVerified,
                         notificationEnabled,
                         effectiveSearch,
                         sortByField.getValue(), effectiveSortDirection,
                         size, offset)
                 .collectList()
-                .zipWith(focusCategoryRepository.countByUserIdWithFilters(
+                .zipWith(focusCategoryRepository.countPaginatedByUserIdWithFilters(
                         viewerId,
-                        isAdmin, isModeratorOrAdmin, isVerified,
                         notificationEnabled,
                         effectiveSearch))
                 .flatMap(tuple -> {
@@ -212,15 +201,23 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
                         focusCategory.getCategoryId(),  viewerId, isAdmin, isModeratorOrAdmin, isVerified
                 ).defaultIfEmpty(CategoryProjection.EMPTY),
 
-                threadRepository.countActiveThreadsByCategory(focusCategory.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                threadRepository.countActiveThreadsByCategory(focusCategory.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified),
+
+                categoryRepository.isCategoryVisible(focusCategory.getCategoryId(), viewerId, isAdmin, isModeratorOrAdmin, isVerified)
 
         ).map(tuple-> {
             CategoryProjection category = tuple.getT1();
+
             Long threadCount = tuple.getT2();
 
-            CategoryDetails categoryDetails = category.id() != null ? category.toCategoryDetailsWithParent() : CategoryDetails.defaultCategory();
+            Boolean isCategoryVisible = tuple.getT3();
 
-            return mapResponseWithData(focusCategory, categoryDetails, threadCount);
+            CategoryDetails categoryDetails = category.id() != null
+                    ? isCategoryVisible?  category.toCategoryDetailsWithParent() : category.toRestrictedCategoryDetails()
+                    : CategoryDetails.defaultCategory();
+
+
+            return mapResponseWithData(focusCategory, categoryDetails, threadCount, isCategoryVisible);
         });
     }
     /**
@@ -235,46 +232,48 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
             return Mono.just(List.of());
         }
 
-        UUID viewerId = null;
-        boolean isAdmin = false;
-        boolean isModeratorOrAdmin = false;
-        boolean isVerified = false;
-
-        if(viewerContext != null && viewerContext.getUserId() != null){
-            try{
-                viewerId = UUID.fromString(viewerContext.getUserId());
-                isAdmin = viewerContext.isAdmin();
-                isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-                isVerified = viewerContext.isVerified();
-            } catch (IllegalArgumentException e){
-                log.error("Failed to parse viewer keycloak UUID string from context: {}", viewerContext.getUserId());
-            }
-        }
+        UUID viewerId = UUID.fromString(viewerContext.getUserId());
+        boolean isAdmin = viewerContext.isAdmin();
+        boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
+        boolean isVerified = viewerContext.isVerified();
 
         List<UUID> categoryIds = focusCategories.stream()
                 .map(FocusCategoryEntity::getCategoryId)
+                .filter(Objects::nonNull)
                 .distinct()
                 .toList();
 
         // Batch fetch categories
-        Mono<Map<UUID, CategoryProjection>> categoriesMap = categoryRepository
-                .findCategoryProjectionsByIds(
-                        categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
-                )
-                .collectMap(CategoryProjection::id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, CategoryProjection>> categoriesMap = categoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : categoryRepository
+                    .findCategoryProjectionsByIds(
+                            categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                    )
+                    .collectMap(CategoryProjection::id);
 
         // Batch fetch thread counts
-        Mono<Map<UUID, Long>> threadCountMap = threadRepository
-                .findVisibleThreadCountsByCategoryIds(categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
-                .collectMap(ThreadCountRecord::category_id, ThreadCountRecord::count)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, Long>> threadCountMap = categoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : threadRepository
+                    .findVisibleThreadCountsByCategoryIds(categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified)
+                    .collectMap(ThreadCountRecord::category_id, ThreadCountRecord::count)
+                  .defaultIfEmpty(Map.of());
 
+        // Batch fetch visibility status
+        Mono<Map<UUID, Boolean>> categoryVisibilityMono = categoryIds.isEmpty()
+                ? Mono.just(Map.of())
+                : categoryRepository.checkCategoryVisibilityBatch(
+                        categoryIds, viewerId, isAdmin, isModeratorOrAdmin, isVerified
+                ).collectMap(CategoryVisibilityRecord::category_id, CategoryVisibilityRecord::visible);
 
-        return Mono.zip(categoriesMap, threadCountMap)
+        return Mono.zip(categoriesMap, threadCountMap, categoryVisibilityMono)
                 .map(tuple -> {
                     Map<UUID, CategoryProjection> categories = tuple.getT1();
+
                     Map<UUID, Long> threadCounts = tuple.getT2();
+
+                    Map<UUID, Boolean> categoryVisibilityMap = tuple.getT3();
 
                     return focusCategories.stream()
                             .map(focusCategory -> {
@@ -282,9 +281,17 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
 
                                 Long threadCount = threadCounts.getOrDefault(focusCategory.getCategoryId(), 0L);
 
-                                CategoryDetails categoryDetails = category != null ? category.toMinimalCategoryDetails() : CategoryDetails.defaultCategory();
+                                Boolean isCategoryVisible = category != null
+                                        ? categoryVisibilityMap.getOrDefault(category.id(), null)
+                                        : null;
 
-                                return mapResponseWithData(focusCategory, categoryDetails, threadCount);
+                                CategoryDetails categoryDetails = category != null
+                                        ? Boolean.TRUE.equals(isCategoryVisible)
+                                            ? category.toMinimalCategoryDetails()
+                                            : category.toRestrictedCategoryDetails()
+                                        : CategoryDetails.defaultCategory();
+
+                                return mapResponseWithData(focusCategory, categoryDetails, threadCount, isCategoryVisible);
                             })
                             .toList();
                 });
@@ -294,14 +301,26 @@ public class FocusCategoryServiceImpl implements FocusCategoryService {
     private FocusCategoryResponse mapResponseWithData(
             FocusCategoryEntity focusCategory,
             CategoryDetails category,
-            Long threadCount
+            Long threadCount,
+            Boolean isCategoryVisible
     ){
+        if (!Boolean.TRUE.equals(isCategoryVisible)) {
+            return FocusCategoryResponse.builder()
+                    .id(focusCategory.getId())
+                    .notificationEnabled(focusCategory.getNotificationEnabled())
+                    .focusedAt(focusCategory.getCreatedAt())
+                    .category(category)
+                    .canView(false)
+                    .build();
+        }
+
         return FocusCategoryResponse.builder()
                 .id(focusCategory.getId())
                 .notificationEnabled(focusCategory.getNotificationEnabled())
                 .focusedAt(focusCategory.getCreatedAt())
                 .category(category)
                 .threadCount(threadCount.intValue())
+                .canView(true)
                 .build();
     }
 

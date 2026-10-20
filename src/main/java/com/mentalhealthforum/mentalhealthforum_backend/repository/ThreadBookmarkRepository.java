@@ -85,10 +85,22 @@ public interface ThreadBookmarkRepository extends R2dbcRepository<BookmarkEntity
                    t.is_deleted,
                    t.category_id,
                    t.creator_id,
-                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+                   category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
+  
+                    -- Creator (for the thread)
+                   u.id AS creator_id,
+                   u.first_name AS creator_first_name,
+                   u.last_name AS creator_avatar_url,
+                   u.username AS creator_username,
+                   u.display_name AS creator_display_name,
+                   u.avatar_url AS creator_vatar_url,
+                   u.last_active_at AS creator_last_active_at,
+                   profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS creator_is_visible
+      
             FROM thread_bookmarks b
             INNER JOIN forum_threads t ON b.thread_id = t.id
             INNER JOIN forum_categories c ON t.category_id = c.id
+            LEFT JOIN app_users u ON t.creator_id = u.keycloak_id
             WHERE b.id = :bookmarkId AND b.user_id = :viewerId
             AND t.is_deleted = false
         """)
@@ -116,11 +128,22 @@ public interface ThreadBookmarkRepository extends R2dbcRepository<BookmarkEntity
                t.is_featured,
                t.is_deleted,
                t.category_id,
-               t.creator_id,
-               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS can_view
+               category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified) AS is_category_visible,
+    
+               -- Creator (for the thread)
+               u.id AS creator_id,
+               u.first_name AS creator_first_name,
+               u.last_name AS creator_avatar_url,
+               u.username AS creator_username,
+               u.display_name AS creator_display_name,
+               u.avatar_url AS creator_vatar_url,
+               u.last_active_at AS creator_last_active_at,
+               profile_is_visible(u.keycloak_id, :viewerId, :isAdmin, :isModeratorOrAdmin) AS creator_is_visible
+    
         FROM forum_threads t
         INNER JOIN thread_bookmarks b ON t.id = b.thread_id
         INNER JOIN forum_categories c ON t.category_id = c.id
+        LEFT JOIN app_users u ON t.creator_id = u.keycloak_id
         WHERE b.user_id = :viewerId
         AND t.is_deleted = false
     
@@ -140,9 +163,6 @@ public interface ThreadBookmarkRepository extends R2dbcRepository<BookmarkEntity
                 OR public.unaccent_immutable(b.notes) % public.unaccent_immutable(:search)
         )
     
-        -- Category visibility
-        AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
-   
         AND (:categoryId IS NULL OR t.category_id = :categoryId)
         AND (:creatorId IS NULL OR t.creator_id = :creatorId)
         AND (:threadType IS NULL OR t.thread_type = :threadType::thread_type_enum)
@@ -217,9 +237,6 @@ public interface ThreadBookmarkRepository extends R2dbcRepository<BookmarkEntity
             OR public.unaccent_immutable(b.notes) % public.unaccent_immutable(:search)
         )
     
-        -- Category visibility
-        AND category_is_visible(c.id, :viewerId, :isAdmin, :isModeratorOrAdmin, :isVerified)
-    
         AND (:categoryId IS NULL OR t.category_id = :categoryId)
         AND (:creatorId IS NULL OR t.creator_id = :creatorId)
         AND (:threadType IS NULL OR t.thread_type = :threadType::thread_type_enum)
@@ -232,16 +249,13 @@ public interface ThreadBookmarkRepository extends R2dbcRepository<BookmarkEntity
             )
     """)
     Mono<Long> countBookmarksWithFilters(
-           @Param("viewerId") UUID viewerId,
-           @Param("isAdmin") boolean isAdmin,
-           @Param("isModeratorOrAdmin") boolean isModeratorOrAdmin,
-           @Param("isVerified") boolean isVerified,
-           @Param("categoryId") UUID categoryId,
-           @Param("creatorId") UUID creatorId,
-           @Param("threadType") String threadType,
-           @Param("threadStatus") String threadStatus,
-           @Param("hasContentWarning") Boolean hasContentWarning,
-           @Param("search") String search
+        @Param("viewerId") UUID viewerId,
+        @Param("categoryId") UUID categoryId,
+        @Param("creatorId") UUID creatorId,
+        @Param("threadType") String threadType,
+        @Param("threadStatus") String threadStatus,
+        @Param("hasContentWarning") Boolean hasContentWarning,
+        @Param("search") String search
     );
 
     @Query("""

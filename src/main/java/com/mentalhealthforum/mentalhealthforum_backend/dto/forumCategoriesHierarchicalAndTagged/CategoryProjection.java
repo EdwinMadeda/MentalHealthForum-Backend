@@ -18,7 +18,7 @@ public record CategoryProjection(
         String parent_slug,
         String parent_color_theme,
 
-        Boolean can_view
+        Boolean is_category_visible
 ) {
 
 
@@ -28,7 +28,7 @@ public record CategoryProjection(
      */
     public CategoryDetails toCategoryDetails(){
 
-        if(!Boolean.TRUE.equals(can_view)){
+        if(!Boolean.TRUE.equals(is_category_visible)){
             return toRestrictedCategoryDetails();
         }
 
@@ -51,7 +51,7 @@ public record CategoryProjection(
      */
     public CategoryDetails toCategoryDetailsWithParent(){
 
-        if(!Boolean.TRUE.equals(can_view)){
+        if(!Boolean.TRUE.equals(is_category_visible)){
             return toRestrictedCategoryDetails();
         }
 
@@ -80,7 +80,7 @@ public record CategoryProjection(
     }
 
     public CategoryDetails toMinimalCategoryDetails() {
-        if(!Boolean.TRUE.equals(can_view)){
+        if(!Boolean.TRUE.equals(is_category_visible)){
             return toRestrictedCategoryDetails();
         }
 
@@ -100,7 +100,7 @@ public record CategoryProjection(
             null, null, null, null, null
     );
 
-    private CategoryDetails toRestrictedCategoryDetails() {
+    public CategoryDetails toRestrictedCategoryDetails() {
         return CategoryDetails.builder()
                 .id(id)
                 .name("[Content Unavailable]")

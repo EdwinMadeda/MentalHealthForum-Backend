@@ -1,6 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.forumCategoriesHierarchicalAndTagged;
 
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ContentWarningType;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import lombok.Builder;
 import lombok.Data;
 
@@ -18,7 +18,7 @@ public class CategoryResponse {
     private String description;
     private String colorTheme;
     private CategoryDetails parentCategory;
-    private ContentWarningType contentWarningType;
+    private EnumDetailResponse contentWarningType;
     private String contentWarningCustomText;
     private Boolean isActive;
     private Integer sortOrder;
@@ -34,4 +34,6 @@ public class CategoryResponse {
 
     // Thread metadata
     private Long threadCount;  // How many threads in this category
+
+    Boolean canView;
 }

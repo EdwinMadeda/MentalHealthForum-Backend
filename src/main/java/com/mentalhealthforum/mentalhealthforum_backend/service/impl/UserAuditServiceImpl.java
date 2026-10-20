@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
@@ -16,7 +17,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditReasonKey;
 
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.UserHistorySortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
-import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.UserAuditLogEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.UserAuditReasonDefinitionEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AppUserRepository;
@@ -433,18 +433,19 @@ public class UserAuditServiceImpl implements UserAuditService {
                 .toList();
 
         // Batch fetch all users
-        Mono<Map<UUID, UserProjection>> usersMap = appUserRepository
-                .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
-                .collectMap(UserProjection::keycloak_id)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, UserProjection>> usersMap = allUserIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
+                    .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
+                    .collectMap(UserProjection::keycloak_id);
 
         // Batch fetch reasons
         Mono<Map<UUID, UserAuditReasonDefinitionDto>> reasonsMap = reasonIds.isEmpty()
                 ? Mono.just(Map.of())
                 : auditReasonDefinitionRepository.findAuditReasonDefinitionByIds(reasonIds)
                   .map(this::toUserAuditReasonDefinitionDto)
-                .collectMap(UserAuditReasonDefinitionDto::id)
-                .defaultIfEmpty(new HashMap<>());
+                  .collectMap(UserAuditReasonDefinitionDto::id)
+                  .defaultIfEmpty(Map.of());
 
         return Mono.zip(usersMap, reasonsMap)
                 .map(tuple -> {
@@ -461,9 +462,9 @@ public class UserAuditServiceImpl implements UserAuditService {
 
 
 
-                                UserDetails performedByDetails = performedBy != null ? performedBy.toMinimalUserDetails() : UserDetails.defaultUser();
+                                UserDetails performedByDetails = performedBy != null ? performedBy.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                                UserDetails targetUserDetails = targetUser != null ? targetUser.toMinimalUserDetails() : UserDetails.defaultUser();
+                                UserDetails targetUserDetails = targetUser != null ? targetUser.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
                                 UserAuditReasonDefinitionDto suggestedReason = auditLog.getReasonDefinitionId() != null
                                         ? reasonDefinitions.get(auditLog.getReasonDefinitionId())
@@ -526,8 +527,8 @@ public class UserAuditServiceImpl implements UserAuditService {
                 .map(action -> FilterOption.ofEnum(
                         action.getDisplayName(),
                         action.name(),
-                        actionCounts.getOrDefault(action, 0L)
-                ))
+                        action.getDescription(),
+                        actionCounts.getOrDefault(action, 0L)))
                 .filter(option -> option.getCount() > 0)
                 .toList();
 
@@ -539,10 +540,18 @@ public class UserAuditServiceImpl implements UserAuditService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> targetUserOptions = data.users().entrySet().stream()
+        Map<UUID, UserProjection> uniqueTargetUsers = data.users().entrySet().stream()
+                .filter(entry -> targetUserCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> targetUserOptions = uniqueTargetUsers.entrySet().stream()
                 .map(entry -> {
                     UUID targetUserId = entry.getKey();
-                    UserDetails targetUserDetails = entry.getValue().toUserDetails();
+                    UserDetails targetUserDetails = entry.getValue().toUserDetails(null);
                     long count = targetUserCounts.getOrDefault(targetUserId, 0L);
 
                     return  FilterOption.ofUser(
@@ -553,7 +562,6 @@ public class UserAuditServiceImpl implements UserAuditService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -565,10 +573,18 @@ public class UserAuditServiceImpl implements UserAuditService {
                         Collectors.counting()
                 ));
 
-        List<FilterOption> performedByOptions = data.users().entrySet().stream()
+        Map<UUID, UserProjection> uniquePerformers = data.users().entrySet().stream()
+                .filter(entry -> performerCounts.containsKey(entry.getKey()))
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (existing, replacement) -> existing
+                ));
+
+        List<FilterOption> performedByOptions = uniquePerformers.entrySet().stream()
                 .map(entry -> {
                     UUID performedById = entry.getKey();
-                    UserDetails performedByDetails = entry.getValue().toUserDetails();
+                    UserDetails performedByDetails = entry.getValue().toUserDetails(null);
                     long count = performerCounts.getOrDefault(performedById, 0L);
 
                     return FilterOption.ofUser(
@@ -579,7 +595,6 @@ public class UserAuditServiceImpl implements UserAuditService {
                             count
                     );
                 })
-                .filter(option -> option.getCount() > 0)
                 .sorted(Comparator.comparing(FilterOption::getLabel))
                 .toList();
 
@@ -651,15 +666,17 @@ public class UserAuditServiceImpl implements UserAuditService {
 
     }
 
-    private UserAuditReasonDefinitionDto toUserAuditReasonDefinitionDto(UserAuditReasonDefinitionEntity entity){
+    private UserAuditReasonDefinitionDto toUserAuditReasonDefinitionDto(UserAuditReasonDefinitionEntity auditReason){
+
+        EnumDetailResponse userAuditActionDetail = auditReason.getActionType().toDetail();
 
         return new UserAuditReasonDefinitionDto(
-                 entity.getId(),
-                 entity.getKey(),
-                 entity.getDescription(),
-                 entity.getActionType(),
-                entity.getIsActive(),
-                entity.getSortOrder()
+                 auditReason.getId(),
+                 auditReason.getKey(),
+                 auditReason.getDescription(),
+                 userAuditActionDetail,
+                auditReason.getIsActive(),
+                auditReason.getSortOrder()
         );
 
     }

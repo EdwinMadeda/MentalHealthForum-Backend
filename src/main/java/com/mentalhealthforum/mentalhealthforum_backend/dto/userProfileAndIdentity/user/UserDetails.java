@@ -15,7 +15,9 @@ public class UserDetails {
     private String initials;
     private Instant lastActiveAt; // TODO: Implement activity tracking (sprint backlog)
 
-    private Boolean isVisible;
+    private boolean isSelf;
+
+    private Boolean profileVisible;
 
     // For unknown/default user
     public static UserDetails defaultUser(){
@@ -25,7 +27,8 @@ public class UserDetails {
                 .avatarUrl(null)
                 .initials(null)
                 .lastActiveAt(null)
-                .isVisible(null)
+                .isSelf(false)
+                .profileVisible(null)
                 .build();
     }
 }

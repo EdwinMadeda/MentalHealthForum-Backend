@@ -19,7 +19,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.repository.AppUserReposit
 import com.mentalhealthforum.mentalhealthforum_backend.repository.CategoryTagAssignmentRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.CategoryTagRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.CategoryRepository;
-import com.mentalhealthforum.mentalhealthforum_backend.service.AppUserService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.CategoryTagService;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUtils;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.SlugsUtil;
@@ -538,7 +537,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
 
             CategoryTagDetails categoryTagDetails = tag.toCategoryTagDetails();
 
-            UserDetails assignedByDetails = assignedBy.keycloak_id() != null ? assignedBy.toMinimalUserDetails() : UserDetails.defaultUser();
+            UserDetails assignedByDetails = assignedBy.keycloak_id() != null ? assignedBy.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
             return CategoryTagAssignmentResponse.builder()
                     .category(categoryDetails)
@@ -571,7 +570,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
             UserProjection creator = tuple.getT1();
             Long usage = tuple.getT2();
 
-            UserDetails creatorDetails = creator.keycloak_id() != null ? creator.toMinimalUserDetails() : UserDetails.defaultUser();
+            UserDetails creatorDetails = creator.keycloak_id() != null ? creator.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
             return mapToResponseWithData(tag, creatorDetails, usage);
         });
@@ -604,16 +603,19 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                 .toList();
 
         // Batch fetch usage counts
-        Mono<Map<UUID, Long>> usageCountMap = categoryTagAssignmentRepository
-                .findUsageCountForTags(tagIds)
-                .collectMap(TagUsageRecord::tag_id, TagUsageRecord::count)
-                .defaultIfEmpty(new HashMap<>());
+        Mono<Map<UUID, Long>> usageCountMap = tagIds.isEmpty()
+                ? Mono.just(Map.of())
+                : categoryTagAssignmentRepository
+                    .findUsageCountForTags(tagIds)
+                    .collectMap(TagUsageRecord::tag_id, TagUsageRecord::count)
+                  .defaultIfEmpty(Map.of());
 
         // Batch fetch creator details
-        Mono<Map<UUID, UserProjection>> creatorDetailsMap = appUserRepository
+        Mono<Map<UUID, UserProjection>> creatorDetailsMap = creatorsIds.isEmpty()
+                ? Mono.just(Map.of())
+                : appUserRepository
                     .findUserProjectionsByKeycloakIds(creatorsIds, viewerId, isAdmin, isModeratorOrAdmin)
-                    .collectMap(UserProjection::keycloak_id)
-                    .defaultIfEmpty(new HashMap<>());
+                    .collectMap(UserProjection::keycloak_id);
 
 
         return Mono.zip(usageCountMap, creatorDetailsMap)
@@ -628,7 +630,7 @@ public class CategoryTagServiceImpl implements CategoryTagService {
                                 UserProjection creator = creators.getOrDefault(tag.getCreatedBy(), null);
 
 
-                                UserDetails creatorDetails = creator != null? creator.toMinimalUserDetails() : UserDetails.defaultUser();
+                                UserDetails creatorDetails = creator != null? creator.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
                                 return mapToResponseWithData(tag, creatorDetails, usage);
                             })

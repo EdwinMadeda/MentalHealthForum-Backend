@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.enums;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import lombok.Getter;
 
 import java.util.Arrays;
@@ -8,12 +9,36 @@ import java.util.Objects;
 
 @Getter
 public enum RealmRole {
-    FORUM_MEMBER("forum_member", "Basic forum access", "Forum Member"),
-    TRUSTED_MEMBER("trusted_member", "Trusted community member with additional privileges", "Trusted Member"),
-    PEER_SUPPORTER("peer_supporter", "Can provide peer support", "Peer Supporter"),
-    MODERATOR("moderator", "Content moderation capabilities", "Moderator"),
-    ADMIN("admin", "Full administrative access", "Admin"),
-    SUPER_ADMIN("super_admin", "Super administrator with system management privileges", "Super Admin");
+    FORUM_MEMBER(
+            "forum_member",
+            "Standard community member with access to core discussion boards and public forums.",
+            "Forum Member"
+    ),
+    TRUSTED_MEMBER(
+            "trusted_member",
+            "Long-standing or verified member granted expanded interaction and posting privileges.",
+            "Trusted Member"
+    ),
+    PEER_SUPPORTER(
+            "peer_supporter",
+            "Trained community member authorized to provide peer support and guidance to others.",
+            "Peer Supporter"
+    ),
+    MODERATOR(
+            "moderator",
+            "Responsible for reviewing flags, managing user reports, and enforcing community guidelines.",
+            "Moderator"
+    ),
+    ADMIN(
+            "admin",
+            "System administrator with full user management, role assignment, and platform configuration privileges.",
+            "Admin"
+    ),
+    SUPER_ADMIN(
+            "super_admin",
+            "Highest-level system owner with unrestricted access to all platform settings, features, and administrative controls.",
+            "Super Admin"
+    );
 
     private final String roleName;
     private final String roleDescription;
@@ -23,6 +48,15 @@ public enum RealmRole {
         this.roleName = roleName;
         this.roleDescription = roleDescription;
         this.displayName = displayName;
+    }
+
+    // Reusable self-mapping method for uniform DTO responses
+    public EnumDetailResponse toDetail() {
+        return EnumDetailResponse.builder()
+                .name(this.name())
+                .displayName(this.displayName)
+                .description(this.roleDescription)
+                .build();
     }
 
     public static RealmRole fromRoleName(String roleName){
