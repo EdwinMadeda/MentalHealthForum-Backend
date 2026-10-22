@@ -2,6 +2,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdenti
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileAccess;
 import com.mentalhealthforum.mentalhealthforum_backend.service.AnonymousNameGenerator;
 import com.mentalhealthforum.mentalhealthforum_backend.service.UserDisplayComputable;
 
@@ -32,7 +33,7 @@ public record UserProjection (
                 .initials(getInitials())
                 .lastActiveAt(last_active_at)
                 .isSelf(isSelf(viewerContext))
-                .profileVisible(is_visible)
+                .profileAccess(ProfileAccess.FULL)
                 .build();
     }
 
@@ -47,7 +48,7 @@ public record UserProjection (
                 .avatarUrl(avatar_url)
                 .initials(getInitials())
                 .isSelf(isSelf(viewerContext))
-                .profileVisible(is_visible)
+                .profileAccess(ProfileAccess.FULL)
                 .build();
     }
 
@@ -57,7 +58,7 @@ public record UserProjection (
                 .displayName(getPublicIdentifier())
                 .initials(getInitials())
                 .isSelf(isSelf(viewerContext))
-                .profileVisible(is_visible)
+                .profileAccess(ProfileAccess.RESTRICTED)
                 .build();
     }
 
@@ -69,7 +70,7 @@ public record UserProjection (
                     .displayName(anonymousIdentifier)
                     .initials(AnonymousNameGenerator.deriveAnonymousInitials(anonymousIdentifier))
                     .isSelf(isSelf(viewerContext))
-                    .profileVisible(is_visible)
+                    .profileAccess(ProfileAccess.ANONYMOUS)
                     .build();
         }
 
@@ -85,7 +86,7 @@ public record UserProjection (
                     .displayName(anonymousIdentifier)
                     .initials(AnonymousNameGenerator.deriveAnonymousInitials(anonymousIdentifier))
                     .isSelf(isSelf(viewerContext))
-                    .profileVisible(is_visible)
+                    .profileAccess(ProfileAccess.ANONYMOUS)
                     .build();
         }
 

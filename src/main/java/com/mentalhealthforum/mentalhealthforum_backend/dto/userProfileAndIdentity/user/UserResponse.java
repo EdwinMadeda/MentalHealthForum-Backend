@@ -2,10 +2,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdenti
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.timezone.TimezoneDetails;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.AccountStatus;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileVisibility;
-import com.mentalhealthforum.mentalhealthforum_backend.enums.RealmRole;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.*;
 import lombok.*;
 
 import java.time.Instant;
@@ -42,6 +39,7 @@ public class UserResponse {
     private TimezoneDetails timezoneDetails;  // Full details (displayName, offset, region)
     private String language;
     private EnumDetailResponse profileVisibility;
+    private ProfileAccess profileAccess;
 
     // --- Engagement Metrics ---
     private Integer postsCount;

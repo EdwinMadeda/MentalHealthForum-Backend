@@ -5,6 +5,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.timezone.TimezoneDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileAccess;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileVisibility;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.RealmRole;
 import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
@@ -42,6 +43,7 @@ public class UserResponseMapper {
         UserResponse response = buildBaseResponse(targetUser, true);
         setPrivateFields(response, targetUser);
         response.setProfileVisibility(targetUser.getProfileVisibility().toDetail());
+        response.setProfileAccess(ProfileAccess.FULL);
         return response;
     }
 
@@ -61,6 +63,7 @@ public class UserResponseMapper {
         if(isAdminOrModerator(targetUser, viewerContext)){
             setExtendedFields(response, targetUser);
             response.setProfileVisibility(targetUser.getProfileVisibility().toDetail());
+            response.setProfileAccess(ProfileAccess.FULL);
 
             if(viewerContext.isAdmin()){
                 response.setIsOnboarding(targetUser.isOnboarding());
@@ -165,6 +168,7 @@ public class UserResponseMapper {
         if(Boolean.TRUE.equals(targetUser.getIsProfileVisible())){
             setExtendedFields(response, targetUser);
             response.setProfileVisibility(targetUser.getProfileVisibility().toDetail());
+            response.setProfileAccess(ProfileAccess.FULL);
         }
         else{
             // PRIVATE (or unexpected) - hide everything
@@ -176,6 +180,7 @@ public class UserResponseMapper {
             response.setTimezoneDetails(null);
             response.setLanguage(null);
             response.setProfileVisibility(ProfileVisibility.PRIVATE.toDetail());
+            response.setProfileAccess(ProfileAccess.RESTRICTED);
         }
 
         return response;

@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user;
 
+import com.mentalhealthforum.mentalhealthforum_backend.enums.ProfileAccess;
 import lombok.Builder;
 import lombok.Data;
 
@@ -16,8 +17,7 @@ public class UserDetails {
     private Instant lastActiveAt; // TODO: Implement activity tracking (sprint backlog)
 
     private boolean isSelf;
-
-    private Boolean profileVisible;
+    private ProfileAccess profileAccess;
 
     // For unknown/default user
     public static UserDetails defaultUser(){
@@ -28,7 +28,7 @@ public class UserDetails {
                 .initials(null)
                 .lastActiveAt(null)
                 .isSelf(false)
-                .profileVisible(null)
+                .profileAccess(null)
                 .build();
     }
 }
