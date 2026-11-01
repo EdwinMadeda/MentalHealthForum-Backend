@@ -1,6 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser;
 
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditReasonKey;
 import com.mentalhealthforum.mentalhealthforum_backend.validation.group.ValidAssignableGroup;
 
 import jakarta.validation.constraints.NotNull;
@@ -19,7 +20,7 @@ public record GroupChange(
     @ValidAssignableGroup
     GroupPath group,           // The target group (required)
 
-    UUID reasonDefinitionId,   // Optional reason from definitions
+    UserAuditReasonKey reasonKey,   // Optional reason from definitions
 
     @Size(max = 500, message = "Custom reason cannot exceed 500 characters")
     String customReason        // Optional custom reason

@@ -10,7 +10,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.*;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.*;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AdminInvitationRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AppUserRepository;
-import com.mentalhealthforum.mentalhealthforum_backend.repository.UserAuditReasonDefinitionRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.service.*;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.slf4j.Logger;
@@ -23,6 +22,7 @@ import reactor.core.scheduler.Schedulers;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
 
 import static com.mentalhealthforum.mentalhealthforum_backend.utils.ChangeUtils.*;
 import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUtils.normalizeUnicode;
@@ -72,6 +72,8 @@ import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUti
  *    5.2 Reissue/Update Pending: Can freely move between MEMBERS_NEW and MODERATORS_PROFESSIONAL.
  *    5.3 Pending users cannot be assigned administrative tiers.
  *    5.4 Correction: Admin/Superadmin can correct improperly assigned admin tiers back to allowed pending groups.
+ *    5.5 Revocation: Any pending user (verified or unverified) can have their invitation revoked.
+ *        Verification status does not affect revocability; the user is still in the lobby until onboarded.
 
  * 6. DEFERRED BEHAVIORS
  *    6.1 First-user auto-promotion to superadmin is deferred.
@@ -91,7 +93,7 @@ import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUti
  * REISSUE INVITATION    → Rules 5.2, 5.3, 5.4, 7.1
  * UPDATE PENDING INVITE → Rules 5.3, 5.4, 7.1
  * UPDATE SYNCED USER    → Rules 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3
- * REVOKE INVITATION     → State checks only
+ * REVOKE INVITATION     → Rule 5.5 (pending users only; verification status irrelevant)
 
  * ============================================================
  * VALIDATION FLOW
@@ -120,7 +122,6 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final AppUserRepository appUserRepository;
     private final AppUserService appUserService;
     private final UserAuditService userAuditService;
-    private final UserAuditReasonDefinitionRepository auditReasonDefinitionRepository;
 
     // Internal context carrier for the admin user assembly line.
     // Used to pass data through the reactive pipeline without losing context.
@@ -143,8 +144,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             AdminInvitationService adminInvitationService,
             AdminInvitationRepository adminInvitationRepository,
             AppUserRepository appUserRepository, AppUserService appUserService,
-            UserAuditService userAuditService,
-            UserAuditReasonDefinitionRepository auditReasonDefinitionRepository) {
+            UserAuditService userAuditService) {
         this.adminManager = adminManager;
         this.keycloakUserDtoMapper = keycloakUserDtoMapper;
         this.verificationService = verificationService;
@@ -154,7 +154,6 @@ public class AdminUserServiceImpl implements AdminUserService {
         this.appUserRepository = appUserRepository;
         this.appUserService = appUserService;
         this.userAuditService = userAuditService;
-        this.auditReasonDefinitionRepository = auditReasonDefinitionRepository;
     }
 
     /**
@@ -253,19 +252,20 @@ public class AdminUserServiceImpl implements AdminUserService {
                     ).thenReturn(adminCreateUserResponse);
                 })
                 .flatMap(adminCreateUserResponse ->
-                                getAvailableGroups(GroupContext.REISSUE, adminCreateUserResponse.userId(), viewerContext)
-                                    .flatMap(availableGroups ->
-                                            userAuditService.getRecentUserHistory(UUID.fromString(adminCreateUserResponse.userId()), viewerContext)
-                                                    .collectList()
-                                                    .map(history ->
-                                                            new OperationResponse<>(
-                                                                    adminCreateUserResponse,
-                                                                    availableGroups,
-                                                                    GroupContext.REISSUE,
-                                                                    "User created and pending. Once they verify their email, you can update their pending status.",
-                                                                    history
-                                                            )
-                                                    )
+                                getGroupsAndActions(GroupContext.REISSUE, adminCreateUserResponse.userId(), viewerContext)
+                                    .flatMap(groupsAndActions -> {
+                                        return  userAuditService.getRecentUserHistory(UUID.fromString(adminCreateUserResponse.userId()), viewerContext)
+                                                .collectList()
+                                                .map(history ->
+                                                        new OperationResponse<>(
+                                                                adminCreateUserResponse,
+                                                                groupsAndActions,
+                                                                GroupContext.REISSUE.toDetail(),
+                                                                "User created and pending. Once they verify their email, you can update their pending status.",
+                                                                history
+                                                        )
+                                                );
+                                            }
                                     )
                 );
     }
@@ -282,22 +282,26 @@ public class AdminUserServiceImpl implements AdminUserService {
         UUID userUUID = UUID.fromString(userId);
         String email = request.email().trim().toLowerCase();
 
+
         // Validate reason if required
         validateReasonProvided(
-                request.reasonDefinitionId(),
+                request.reasonKey(),
                 request.customReason(),
                 "invitation reissue"
         );
 
         // Validate reason matches action if template provided
-        return validateReasonMatchesAction(
-                        request.reasonDefinitionId(),
-                        UserAuditAction.INVITE_REISSUED,
-                        request.group()
-                )
-                .then(Mono.fromCallable(() -> adminManager.findUserByUserId(userId)
+        validateReasonMatchesAction(
+                request.reasonKey(),
+                UserAuditAction.INVITE_REISSUED,
+                null,    // no current-group constraint in REISSUE context
+                request.group(),
+                GroupContext.REISSUE
+        );
+
+        return Mono.fromCallable(() -> adminManager.findUserByUserId(userId)
                                 .orElseThrow(UserDoesNotExistException::new))
-                        .subscribeOn(Schedulers.boundedElastic()))
+                        .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(userRep-> {
                     // Only check email uniqueness if it's actually changing
                     if(email.trim().equalsIgnoreCase(userRep.getEmail())){
@@ -406,24 +410,25 @@ public class AdminUserServiceImpl implements AdminUserService {
                                     oldGroup,
                                     newGroup,
                                     performedBy,
-                                    request.reasonDefinitionId(),
+                                    request.reasonKey(),
                                     request.customReason()
                             ).thenReturn(adminCreateUserResponse);
                         })
                         .flatMap(adminCreateUserResponse ->
-                                getAvailableGroups(GroupContext.REISSUE, adminCreateUserResponse.userId(), viewerContext)
-                                        .flatMap(availableGroups ->
-                                                userAuditService.getRecentUserHistory(userUUID, viewerContext)
-                                                        .collectList()
-                                                        .map(history ->
-                                                                new OperationResponse<>(
-                                                                        adminCreateUserResponse,
-                                                                        availableGroups,
-                                                                        GroupContext.REISSUE,
-                                                                        "Invitation reissued. Once the user verifies their email, you can update their pending status.",
-                                                                        history
-                                                                )
-                                                        )
+                                getGroupsAndActions(GroupContext.REISSUE, adminCreateUserResponse.userId(), viewerContext)
+                                        .flatMap(groupsAndActions -> {
+                                            return userAuditService.getRecentUserHistory(userUUID, viewerContext)
+                                                    .collectList()
+                                                    .map(history ->
+                                                            new OperationResponse<>(
+                                                                    adminCreateUserResponse,
+                                                                    groupsAndActions,
+                                                                    GroupContext.REISSUE.toDetail(),
+                                                                    "Invitation reissued. Once the user verifies their email, you can update their pending status.",
+                                                                    history
+                                                            )
+                                                    );
+                                                }
                                         )
                         )
                 );
@@ -473,28 +478,30 @@ public class AdminUserServiceImpl implements AdminUserService {
                                                     GroupPath targetGroup = groupChange != null ? groupChange.group() : null;
 
                                                     return validatePendingInviteGroupTransition(userId, targetGroup, viewerContext, GroupContext.PENDING)
-                                                            .flatMap(currentGroups ->
-                                                                    validateAuditReasons(context, currentGroups, groupChange, enabledChange)
-                                                                            .then(applyUserUpdatesInKeycloak(userId, context, groupChange, enabledChange, userRep, currentGroups, viewerContext))
+                                                            .flatMap(currentGroups -> {
+                                                                        validateAuditReasons(context, currentGroups, groupChange, enabledChange);
+                                                                        return applyUserUpdatesInKeycloak(userId, context, groupChange, enabledChange, userRep, currentGroups, viewerContext);
+                                                                    }
                                                             );
                                                 }
                                         );
                             })
                             .flatMap(keycloakUserDto -> adminInvitationService.updateInvitation(keycloakUserDto, viewerContext))
                             .flatMap(pendingAdminInviteResponse ->
-                                    getAvailableGroups(GroupContext.PENDING, pendingAdminInviteResponse.getUserId().toString(), viewerContext)
-                                            .flatMap(availableGroups ->
-                                                    userAuditService.getRecentUserHistory(pendingAdminInviteResponse.getUserId(), viewerContext)
-                                                            .collectList()
-                                                            .map(history ->
-                                                                    new OperationResponse<>(
-                                                                            pendingAdminInviteResponse,
-                                                                            availableGroups,
-                                                                            GroupContext.PENDING,
-                                                                            "Pending user updated. Continue managing their pending status.",
-                                                                            history
-                                                                    )
-                                                            )
+                                    getGroupsAndActions(GroupContext.PENDING, pendingAdminInviteResponse.getUserId().toString(), viewerContext)
+                                            .flatMap(groupsAndActions -> {
+                                                return userAuditService.getRecentUserHistory(pendingAdminInviteResponse.getUserId(), viewerContext)
+                                                        .collectList()
+                                                        .map(history ->
+                                                                new OperationResponse<>(
+                                                                        pendingAdminInviteResponse,
+                                                                        groupsAndActions,
+                                                                        GroupContext.PENDING.toDetail(),
+                                                                        "Pending user updated. Continue managing their pending status.",
+                                                                        history
+                                                                )
+                                                        );
+                                                }
                                             )
 
                             );
@@ -541,28 +548,30 @@ public class AdminUserServiceImpl implements AdminUserService {
                                         Boolean targetEnabled = enabledChange != null ? enabledChange.isEnabled() : null;
 
                                         return  validateSyncedUserModification(userId, targetGroup, targetEnabled, viewerContext)
-                                                .flatMap(currentGroups ->
-                                                        validateAuditReasons(context, currentGroups, groupChange, enabledChange)
-                                                                .then(applyUserUpdatesInKeycloak(userId, context, groupChange, enabledChange, userRep, currentGroups, viewerContext))
+                                                .flatMap(currentGroups -> {
+                                                            validateAuditReasons(context, currentGroups, groupChange, enabledChange);
+                                                            return applyUserUpdatesInKeycloak(userId, context, groupChange, enabledChange, userRep, currentGroups, viewerContext);
+                                                        }
                                                 );
                                     }
                             )
                             .flatMap(keycloakUserDto ->
                                     appUserService.getAppUserWithContext(keycloakUserDto, viewerContext)
                                             .flatMap(userResponse ->
-                                                    getAvailableGroups(GroupContext.SYNCED, userResponse.getUserId().toString(), viewerContext)
-                                                            .flatMap(availableGroups ->
-                                                                    userAuditService.getRecentUserHistory(userResponse.getUserId(), viewerContext)
-                                                                            .collectList()
-                                                                            .map(history ->
-                                                                                    new OperationResponse<>(
-                                                                                            userResponse,
-                                                                                            availableGroups,
-                                                                                            GroupContext.SYNCED,
-                                                                                            "User updated. You can continue managing their profile or group assignments.",
-                                                                                            history
-                                                                                    )
-                                                                            )
+                                                    getGroupsAndActions(GroupContext.SYNCED, userResponse.getUserId().toString(), viewerContext)
+                                                            .flatMap(groupsAndActions -> {
+                                                                return  userAuditService.getRecentUserHistory(userResponse.getUserId(), viewerContext)
+                                                                        .collectList()
+                                                                        .map(history ->
+                                                                                new OperationResponse<>(
+                                                                                        userResponse,
+                                                                                        groupsAndActions,
+                                                                                        GroupContext.SYNCED.toDetail(),
+                                                                                        "User updated. You can continue managing their profile or group assignments.",
+                                                                                        history
+                                                                                )
+                                                                        );
+                                                                }
                                                             )
                                             )
                             );
@@ -579,18 +588,21 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         // Validate reason if required
         validateReasonProvided(
-                request.reasonDefinitionId(),
+                request.reasonKey(),
                 request.customReason(),
                 "invitation revocation"
         );
 
         // Validate reason matches action if template provided
-        return validateReasonMatchesAction(
-                        request.reasonDefinitionId(),
-                        UserAuditAction.INVITE_REVOKED,
-                        null
-                )
-                .then(appUserRepository.existsByKeycloakId(userUUID))
+        validateReasonMatchesAction(
+                request.reasonKey(),
+                UserAuditAction.INVITE_REVOKED,
+                null,   // revocation has no current group
+                null,   // revocation has no target group
+                GroupContext.REVOKE
+        );
+
+        return appUserRepository.existsByKeycloakId(userUUID)
                 .flatMap(inAppUsers ->
                         Mono.fromCallable(() -> {
                                     // Fetch latest state from Keycloak
@@ -600,11 +612,6 @@ public class AdminUserServiceImpl implements AdminUserService {
                                     // Cannot revoke if already synced
                                     if (inAppUsers) {
                                         throw new UserAlreadyActiveException();
-                                    }
-
-                                    // Cannot revoke if already verified
-                                    if (Boolean.TRUE.equals(userRep.isEmailVerified())) {
-                                        throw new InvitationAlreadyVerifiedException();
                                     }
 
                                     // Delete from Keycloak
@@ -617,7 +624,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .then(userAuditService.logInviteRevoked(
                                 userUUID,
                                 UUID.fromString(viewerContext.getUserId()),
-                                request.reasonDefinitionId(),
+                                request.reasonKey(),
                                 request.customReason()
                         )
                 .then(adminInvitationService.completeInvitation(userUUID)));
@@ -630,12 +637,13 @@ public class AdminUserServiceImpl implements AdminUserService {
      * This is the single source of truth for dropdown options.
      */
     @Override
-    public Mono<List<AvailableGroup>> getAvailableGroups(GroupContext context, String userId, ViewerContext viewerContext){
+    public Mono<List<AssignableGroup>> getAssignableGroups(GroupContext context, String userId, ViewerContext viewerContext){
         return switch (context){
             case CREATE -> getGroupsForCreate(viewerContext);
             case REISSUE -> getGroupsForReissue(userId, viewerContext);
             case PENDING -> getGroupsForPendingUpdate(userId, viewerContext);
             case SYNCED ->  getGroupsForSyncedUpdate(userId, viewerContext);
+            case REVOKE -> Mono.just(List.of()); // revocation is terminal — no assignable groups
         };
     }
 
@@ -656,20 +664,21 @@ public class AdminUserServiceImpl implements AdminUserService {
 
                     return appUserService.getAppUserWithContext(keycloakUserDtoMapper.mapToKeycloakUserDto(userRep), viewerContext)
                             .flatMap(userResponse ->
-                                 getAvailableGroups(GroupContext.SYNCED, userId, viewerContext)
-                                        .flatMap(availableGroups ->
-                                                userAuditService.getRecentUserHistory(userUUID, viewerContext)
-                                                        .collectList()
-                                                        .map(history ->
+                                 getGroupsAndActions(GroupContext.SYNCED, userId, viewerContext)
+                                        .flatMap(groupsAndActions -> {
+                                            return  userAuditService.getRecentUserHistory(userUUID, viewerContext)
+                                                    .collectList()
+                                                    .map(history ->
                                                             new AdminUserDetailsDto<>(
                                                                     UserType.SYNCED,
                                                                     userResponse,
                                                                     currentGroup,
-                                                                    availableGroups,
+                                                                    groupsAndActions,
                                                                     history,
                                                                     "This is the user's full profile. Use the available groups to manage their permissions."
                                                             )
-                                                        )
+                                                    );
+                                            }
                                         )
                             );
 
@@ -695,20 +704,24 @@ public class AdminUserServiceImpl implements AdminUserService {
 
                                 GroupPath currentGroup = GroupPath.fromPath(currentGroupPath);
 
-                                return getAvailableGroups(GroupContext.PENDING, userId, viewerContext)
-                                            .flatMap(availableGroups ->
-                                                    userAuditService.getUserHistoryList(userUUID, viewerContext)
-                                                            .collectList()
-                                                            .map(history ->
+                                // Choose the context based on the onboarding stage
+                                GroupContext context = pendingAdminInviteResponse.getCurrentStageEnum().toGroupContext();
+
+                                return getGroupsAndActions(context, userId, viewerContext)
+                                            .flatMap(groupsAndActions -> {
+                                                return  userAuditService.getUserHistoryList(userUUID, viewerContext)
+                                                        .collectList()
+                                                        .map(history ->
                                                                 new AdminUserDetailsDto<>(
                                                                         UserType.PENDING,
                                                                         pendingAdminInviteResponse,
                                                                         currentGroup,
-                                                                        availableGroups,
+                                                                        groupsAndActions,
                                                                         history,
                                                                         "This is the pending user's full. Use the available groups to manage their permissions."
                                                                 )
-                                                            )
+                                                        );
+                                                }
                                             );
 
                             });
@@ -721,34 +734,36 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Rule 5.1: Only MEMBERS_NEW or MODERATORS_PROFESSIONAL
      * Rule 7.1: MODERATORS_PROFESSIONAL requires superadmin
      */
-    private Mono<List<AvailableGroup>> getGroupsForCreate(ViewerContext viewerContext) {
+    private Mono<List<AssignableGroup>> getGroupsForCreate(ViewerContext viewerContext) {
 
-        List<AvailableGroup> result = new ArrayList<>();
+        List<AssignableGroup> result = new ArrayList<>();
 
         // 1. MEMBERS_NEW - always available
-        result.add(new AvailableGroup(
+        result.add(new AssignableGroup(
                 GroupPath.MEMBERS_NEW,
                 false,
                 ActionType.SAME,
                 null,
+                List.of(),
                 null
         ));
 
         // 2. MODERATORS_PROFESSIONAL - only if superadmin. Rule 7.1
         if(viewerContext.isSuperAdmin()){
-            result.add(new AvailableGroup(
+            result.add(new AssignableGroup(
                     GroupPath.MODERATORS_PROFESSIONAL,
                     false,
                     ActionType.SAME,
                     null,
+                    List.of(),
                     null
             ));
         }
 
         // Sort by hierarchy level (highest first)
         result.sort((a, b) -> Integer.compare(
-                GroupPath.getHierarchyLevel(GroupPath.fromPath(b.path())),
-                GroupPath.getHierarchyLevel(GroupPath.fromPath(a.path()))
+                GroupPath.getHierarchyLevel(GroupPath.fromPath(b.group().getPath())),
+                GroupPath.getHierarchyLevel(GroupPath.fromPath(a.group().getPath()))
         ));
 
         return Mono.just(result);
@@ -760,7 +775,7 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Groups available for REISSUE INVITATION operation
      * Same as reissue - pending users can only be assigned pending groups.
      */
-    private Mono<List<AvailableGroup>> getGroupsForReissue(String userId, ViewerContext viewerContext) {
+    private Mono<List<AssignableGroup>> getGroupsForReissue(String userId, ViewerContext viewerContext) {
         return getGroupsForPendingOperation(userId, GroupContext.REISSUE, viewerContext);
 
     }
@@ -769,7 +784,7 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Groups available for UPDATE PENDING INVITE operation.
      * Same as reissue - pending users can only be assigned pending groups.
      */
-    private Mono<List<AvailableGroup>> getGroupsForPendingUpdate(String userId, ViewerContext viewerContext) {
+    private Mono<List<AssignableGroup>> getGroupsForPendingUpdate(String userId, ViewerContext viewerContext) {
         return getGroupsForPendingOperation(userId, GroupContext.PENDING, viewerContext);
     }
 
@@ -780,10 +795,10 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Rule 5.3: No admin tiers
      * Rule 7.1: MODERATORS_PROFESSIONAL requires superadmin
      */
-    private Mono<List<AvailableGroup>> getGroupsForPendingOperation(String userId, GroupContext context, ViewerContext viewerContext) {
+    private Mono<List<AssignableGroup>> getGroupsForPendingOperation(String userId, GroupContext context, ViewerContext viewerContext) {
         if(userId == null){
             throw new ApiException(
-                    String.format("userId required for %s context", context.getDisplayName()),
+                    String.format("UserId required for %s context", context.getDisplayName()),
                     ErrorCode.VALIDATION_FAILED
             );
         }
@@ -796,12 +811,16 @@ public class AdminUserServiceImpl implements AdminUserService {
             String currentGroupPath = adminManager.getUserPrimaryGroupPath(userRep.getId());
             GroupPath currentGroup = GroupPath.fromPath(currentGroupPath);
 
-            List<AvailableGroup> result = new ArrayList<>();
+            List<AssignableGroup> result = new ArrayList<>();
 
             // Determine expected audit action based on context
-            UserAuditAction expectedAuditAction = context == GroupContext.REISSUE
+            UserAuditAction expectedAuditActionEnum = context == GroupContext.REISSUE
                     ? UserAuditAction.INVITE_REISSUED
                     : UserAuditAction.GROUP_CHANGED;
+
+            // Helper to instantly pre-filter valid reasons for a target group in memory
+            Function<GroupPath, List<UserAuditReasonDefinitionDto>> getMatchingReasons =
+                    (targetGroup) -> UserAuditReasonKey.getValidReasons(expectedAuditActionEnum, currentGroup, targetGroup, context);
 
             // Correction flow: If currently in an invalid group, allow correction
             boolean needsCorrection = currentGroup != null && (currentGroup != GroupPath.MEMBERS_NEW &&
@@ -812,11 +831,12 @@ public class AdminUserServiceImpl implements AdminUserService {
                 log.warn("User {} is in '{}' but is pending. Correction available.",
                         userId, currentGroup.getDisplayName());
 
-                result.add(new AvailableGroup(
+                result.add(new AssignableGroup(
                         currentGroup,
                         true,
                         ActionType.CORRECT,
-                        expectedAuditAction,
+                        expectedAuditActionEnum,
+                        List.of(),  // no valid reasons — this entry is a warning, not an assignment option
                         "⚠️ User is pending but assigned to '" + currentGroup.getDisplayName() +
                                 "'. Please correct to " +
                                 (viewerContext.isSuperAdmin()? "'New members' or 'Professional moderators'." : "'New members'.")
@@ -824,29 +844,31 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
 
             // 2. MEMBERS_NEW - always available
-            result.add(new AvailableGroup(
+            result.add(new AssignableGroup(
                     GroupPath.MEMBERS_NEW,
                     GroupPath.MEMBERS_NEW == currentGroup,
                     ActionType.SAME,
-                    expectedAuditAction,
+                    expectedAuditActionEnum,
+                    getMatchingReasons.apply(GroupPath.MEMBERS_NEW),
                     null
             ));
 
             // 3. MODERATORS_PROFESSIONAL - only if superadmin. Rule 7.1
             if(viewerContext.isSuperAdmin()){
-                result.add(new AvailableGroup(
+                result.add(new AssignableGroup(
                         GroupPath.MODERATORS_PROFESSIONAL,
                         GroupPath.MODERATORS_PROFESSIONAL == currentGroup,
                         ActionType.SAME,
-                        expectedAuditAction,
+                        expectedAuditActionEnum,
+                        getMatchingReasons.apply(GroupPath.MODERATORS_PROFESSIONAL),
                         null
                 ));
             }
 
             // Sort by hierarchy level (highest first)
             result.sort((a, b) -> Integer.compare(
-                    GroupPath.getHierarchyLevel(GroupPath.fromPath(b.path())),
-                    GroupPath.getHierarchyLevel(GroupPath.fromPath(a.path()))
+                    GroupPath.getHierarchyLevel(GroupPath.fromPath(b.group().getPath())),
+                    GroupPath.getHierarchyLevel(GroupPath.fromPath(a.group().getPath()))
             ));
 
             return result;
@@ -863,9 +885,12 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Rule 7.2: Regular admins can promote to MODERATORS_PROFESSIONAL
      * Rule 7.3: Only superadmins can assign admin tiers
      */
-    private Mono<List<AvailableGroup>> getGroupsForSyncedUpdate(String userId, ViewerContext viewerContext){
+    private Mono<List<AssignableGroup>> getGroupsForSyncedUpdate(String userId, ViewerContext viewerContext){
         if(userId == null){
-            throw new ApiException("userId required for synced context", ErrorCode.VALIDATION_FAILED);
+            throw new ApiException(
+                    String.format("UserId required for %s context", GroupContext.SYNCED),
+                    ErrorCode.VALIDATION_FAILED
+            );
         }
 
         return Mono.fromCallable(()->{
@@ -939,7 +964,9 @@ public class AdminUserServiceImpl implements AdminUserService {
                     .map(group -> {
                         // Determine action type
                         ActionType action = null;
-                        UserAuditAction expectedAuditAction = null;
+                        UserAuditAction expectedAuditActionEnum = null;
+
+                        GroupContext context = GroupContext.SYNCED;
 
                         if(group == currentGroup) {
                             action = ActionType.SAME;
@@ -948,20 +975,201 @@ public class AdminUserServiceImpl implements AdminUserService {
 
                         else if(GroupPath.isPromotion(currentGroup, group)) {
                             action = ActionType.PROMOTE;
-                            expectedAuditAction = UserAuditAction.forGroupChange(GroupContext.SYNCED, currentGroup, group);
+                            expectedAuditActionEnum = UserAuditAction.forGroupChange(context, currentGroup, group);
                         }
 
                         else if(GroupPath.isDemotion(currentGroup, group)) {
                             action = ActionType.DEMOTE;
-                            expectedAuditAction = UserAuditAction.forGroupChange(GroupContext.SYNCED, currentGroup, group);
+                            expectedAuditActionEnum = UserAuditAction.forGroupChange(context, currentGroup, group);
                         }
 
-                        return new AvailableGroup(group, group.equals(currentGroup), action, expectedAuditAction, null);
+                        // Pre-filter audit reasons that match this specific action type AND group constraint
+                        List<UserAuditReasonDefinitionDto> matchingReasons = List.of();
+                        if(expectedAuditActionEnum != null){
+                            matchingReasons = UserAuditReasonKey.getValidReasons(expectedAuditActionEnum, currentGroup, group, context);
+                        }
+
+                        return new AssignableGroup(
+                                group,
+                                group.equals(currentGroup),
+                                action,
+                                expectedAuditActionEnum,
+                                matchingReasons,
+                                null
+                        );
                     })
                     .toList();
 
         }).subscribeOn(Schedulers.boundedElastic());
 
+    }
+
+    /**
+     * Returns the non-group actions available for a given user in a given context.
+     * Counterpart to {@link #getAssignableGroups(GroupContext, String, ViewerContext)}.
+     * <p>Administrative correction  is a separate endpoint and does not appear
+     * in this list.
+     */
+    @Override
+    public Mono<List<AvailableAction>> getAvailableActions(GroupContext context, String userId, ViewerContext viewerContext
+    ) {
+        return switch (context) {
+            case CREATE -> Mono.just(List.of());  // user doesn't exist yet
+            case REISSUE -> getActionsForReissue(userId);
+            case PENDING -> getActionsForPending(userId);
+            case SYNCED -> getActionsForSynced(userId, viewerContext);
+            case REVOKE -> Mono.just(List.of());   // revocation is terminal
+        };
+    }
+
+    /**
+     * Non-group actions available after a reissue.
+     *
+     * <p>The operation just performed was {@code reissueAdminInvitation}. What
+     * can the admin do next? Revoke — if the invitation hasn't been verified.
+     * Enable/disable is NOT available during reissue (the request DTO does not
+     * accept {@code EnabledChange}).
+     */
+    private Mono<List<AvailableAction>> getActionsForReissue(String userId) {
+        if(userId == null){
+            throw new ApiException(
+                    String.format("UserId required for %s context", GroupContext.REISSUE.getDisplayName()),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
+
+        return Mono.fromCallable(() -> {
+            // Revoke is available for any pending user (the caller guarantees the
+            // user exists and is not synced — see reissueAdminInvitation). Reissue's
+            // isEmailVerified restriction does not apply to revoke:
+            // verified-but-pending users can still be revoked (Rule 5.5)
+            return List.of(new AvailableAction(
+                    UserAuditAction.INVITE_REVOKED.toDetail(),
+                    UserAuditReasonKey.getValidReasons(
+                            UserAuditAction.INVITE_REVOKED, null, null, GroupContext.REVOKE
+                    )
+            ));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Non-group actions available for a pending user.
+     *
+     * <p>Only revocation appears here — reissue is surfaced via
+     * {@link AssignableGroup} (its reasons appear under the {@code INVITE_REISSUED}
+     * action type there). Revocation is a distinct operation with its own endpoint,
+     * so its reasons need to be surfaced here.
+     */
+    private Mono<List<AvailableAction>> getActionsForPending(String userId) {
+        if(userId == null){
+            throw new ApiException(
+                    String.format("UserId required for %s context", GroupContext.PENDING.getDisplayName()),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
+
+        return Mono.fromCallable(()-> {
+            UserRepresentation userRep = adminManager.findUserByUserId(userId)
+                    .orElseThrow(UserDoesNotExistException::new);
+
+            // Enable/disable toggle — no self-check here (pending users cannot be
+            // the viewer, so self-modification is inapplicable).
+            boolean isEnabled = Boolean.TRUE.equals(userRep.isEnabled());
+
+            List<AvailableAction> result = new ArrayList<>();
+
+            if (!isEnabled) {
+                result.add(new AvailableAction(
+                        UserAuditAction.ENABLED.toDetail(),
+                        UserAuditReasonKey.getValidReasons(UserAuditAction.ENABLED, null, null, GroupContext.PENDING)
+                ));
+            } else {
+                // Enabled — offer DISABLED (no self-check: pending users cannot be the viewer)
+                result.add(new AvailableAction(
+                        UserAuditAction.DISABLED.toDetail(),
+                        UserAuditReasonKey.getValidReasons(UserAuditAction.DISABLED, null, null, GroupContext.PENDING)
+                ));
+            }
+
+            // Revoke — always available for pending users (Rule 5.5: verification
+            // status does not affect revocability).
+            result.add(new AvailableAction(
+                    UserAuditAction.INVITE_REVOKED.toDetail(),
+                    UserAuditReasonKey.getValidReasons(
+                            UserAuditAction.INVITE_REVOKED, null, null, GroupContext.REVOKE
+                    )
+            ));
+
+            return result;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Non-group actions available for a synced user: enable or disable toggle.
+     *
+     * <p>Only the currently-applicable action is included:
+     * <ul>
+     *   <li>If the user is enabled → {@code DISABLED} (to disable them), unless
+     *       the viewer is the user themselves (self-disable blocked).</li>
+     *   <li>If the user is disabled → {@code ENABLED} (to enable them).</li>
+     * </ul>
+     *
+     * <p><b>Note:</b> the last-superadmin safeguard ({@code validateLastUserSafeguard})
+     * is NOT checked preemptively here. It requires an async count, and it's a
+     * validation-time concern — attempting to disable the last superadmin throws
+     * a clear {@code SystemIntegrityException} at mutation time. Mirroring the
+     * self-disable check (a simple boolean) is done here because it mirrors the
+     * preemptive filtering pattern already used in {@code getGroupsForSyncedUpdate}.
+     */
+    private Mono<List<AvailableAction>> getActionsForSynced(String userId, ViewerContext viewerContext) {
+        if(userId == null){
+            throw new ApiException(
+                    String.format("UserId required for %s context", GroupContext.SYNCED.getDisplayName()),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
+
+        return Mono.fromCallable(()-> {
+            UserRepresentation userRep = adminManager.findUserByUserId(userId)
+                    .orElseThrow(UserDoesNotExistException::new);
+
+            boolean isEnabled = Boolean.TRUE.equals(userRep.isEnabled());
+            boolean isSelf = isSelfModification(userId, viewerContext);
+
+            List<AvailableAction> result = new ArrayList<>();
+
+            // Enable — available if currently disabled
+            if(!isEnabled){
+                result.add(new AvailableAction(
+                        UserAuditAction.ENABLED.toDetail(),
+                        UserAuditReasonKey.getValidReasons(UserAuditAction.ENABLED, null, null, GroupContext.SYNCED)
+                ));
+            }
+            else if(!isSelf){
+                // Only offer disable if not self. Last-superadmin check is deferred
+                // to validation (validateLastUserSafeguard) because it requires an
+                // async count.
+                result.add(new AvailableAction(
+                        UserAuditAction.DISABLED.toDetail(),
+                        UserAuditReasonKey.getValidReasons(UserAuditAction.DISABLED, null, null, GroupContext.SYNCED)
+                ));
+            }
+
+            // Enabled and self — no action available (self-disable blocked)
+            return result;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Builds a {@link GroupsAndActions} wrapper by fetching both dimensions
+     * in parallel and combining them. Used by all mutation responses and
+     * detail responses.
+     */
+    private Mono<GroupsAndActions> getGroupsAndActions(GroupContext context, String userId, ViewerContext viewerContext){
+        return Mono.zip(
+                getAssignableGroups(context, userId, viewerContext),
+                getAvailableActions(context, userId, viewerContext)
+        ).map(tuple -> new GroupsAndActions(tuple.getT1(), tuple.getT2()));
     }
 
     // ==================== PRIVATE HELPERS ====================
@@ -1589,7 +1797,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                                 GroupPath.getPrimaryGroup(currentGroups),
                                 targetGroupPath,
                                 performedBy,
-                                groupChange.reasonDefinitionId(),
+                                groupChange.reasonKey(),
                                 groupChange.customReason())
                 ).then();
 
@@ -1608,7 +1816,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                                 originalEnabled,
                                 enabledChange.isEnabled(),
                                 performedBy,
-                                enabledChange.reasonDefinitionId(),
+                                enabledChange.reasonKey(),
                                 enabledChange.customReason()
                         )
                 ).then();
@@ -1621,56 +1829,49 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
 
-    private Mono<Void> validateAuditReasons(
+    private void validateAuditReasons(
             GroupContext context,
             List<String> currentGroups,
             GroupChange groupChange,
             EnabledChange enabledChange
-    )  {
-
-        Mono<Void> groupValidation = Mono.empty();
-        Mono<Void> enabledValidation = Mono.empty();
-
+    ) {
         if (groupChange != null && groupChange.group() != null) {
             validateReasonProvided(
-                    groupChange.reasonDefinitionId(),
+                    groupChange.reasonKey(),
                     groupChange.customReason(),
                     "group changes"
             );
-
 
             GroupPath currentGroup = GroupPath.getPrimaryGroup(currentGroups);
             GroupPath targetGroup = groupChange.group();
             UserAuditAction expectedAction = UserAuditAction.forGroupChange(context, currentGroup, targetGroup);
 
-            groupValidation = validateReasonMatchesAction(
-                    groupChange.reasonDefinitionId(),
+            validateReasonMatchesAction(
+                    groupChange.reasonKey(),
                     expectedAction,
-                    targetGroup
+                    currentGroup,
+                    targetGroup,
+                    context
             );
-
         }
 
-        if(enabledChange != null && enabledChange.isEnabled() != null){
+        if (enabledChange != null && enabledChange.isEnabled() != null) {
             validateReasonProvided(
-                    enabledChange.reasonDefinitionId(),
+                    enabledChange.reasonKey(),
                     enabledChange.customReason(),
                     "enabled status changes"
             );
 
             UserAuditAction expectedAction = UserAuditAction.forEnabledChange(enabledChange.isEnabled());
 
-            enabledValidation = validateReasonMatchesAction(
-                    enabledChange.reasonDefinitionId(),
+            validateReasonMatchesAction(
+                    enabledChange.reasonKey(),
                     expectedAction,
-                    null
+                    null,   // enabled changes have no current group
+                    null,   // enabled changes have no target group
+                    context
             );
-
         }
-
-        return groupValidation
-                .then(enabledValidation);
-
     }
 
 
@@ -1678,7 +1879,7 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Validates that a reason is provided (template or custom).
      */
     private void validateReasonProvided(
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason,
             String action
     ){
@@ -1687,7 +1888,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             return;
         }
 
-        boolean hasTemplate = reasonDefinitionId != null;
+        boolean hasTemplate = reasonKey != null;
         boolean hasCustom = customReason != null && !customReason.isBlank();
 
         if(!hasTemplate && !hasCustom){
@@ -1700,52 +1901,74 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     /**
-     * Validates that a selected reason matches the action type.
-     * Used for operations that have an optional reason.
+     * Validates that a selected reason matches the action type, current group,
+     * target group, and operation context.
+     *
+     * <p>{@code currentGroup} and {@code targetGroup} may be {@code null} when
+     * the caller does not have that dimension available. Constrained reasons
+     * will fail validation if the corresponding dimension is null (see
+     * {@link UserAuditReasonKey#isValidForCurrentGroup} and
+     * {@link UserAuditReasonKey#isValidForTargetGroup}).
      */
-    private Mono<Void> validateReasonMatchesAction(
-            UUID reasonDefinitionId,
+    private void validateReasonMatchesAction(
+            UserAuditReasonKey reasonKey,
             UserAuditAction expectedAction,
-            GroupPath targetGroup
-    ){
-        if(reasonDefinitionId == null){
-            return Mono.empty(); // No reason selected, valid
+            GroupPath currentGroup,
+            GroupPath targetGroup,
+            GroupContext context
+    ) {
+        if (reasonKey == null) {
+            return; // No reason selected, valid
         }
 
-        return auditReasonDefinitionRepository.findById(reasonDefinitionId)
-                .switchIfEmpty(Mono.error(new ApiException(
-                        "Reason definition not found",
-                        ErrorCode.VALIDATION_FAILED
-                )))
-                .flatMap(reason -> {
-                    // Check action type
-                    if(reason.getActionType() != expectedAction){
-                        return Mono.error(new ApiException(
-                                String.format(
-                                        "Selected reason '%s' is for action type '%s', but the operation is '%s'.",
-                                        reason.getKey(),
-                                        reason.getActionType(),
-                                        expectedAction
-                                ),
-                                ErrorCode.VALIDATION_FAILED
-                        ));
-                    }
+        // Check action type
+        if (reasonKey.getActionType() != expectedAction) {
+            throw new ApiException(
+                    String.format(
+                            "Selected reason '%s' is for action type '%s', but the operation is '%s'.",
+                            reasonKey,
+                            reasonKey.getActionType(),
+                            expectedAction
+                    ),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
 
-                    // Check target group constraint
-                    if(targetGroup != null && !reason.getKey().isValidForGroup(targetGroup)){
-                        return Mono.error(new ApiException(
-                                String.format(
-                                        "Selected reason '%s' is not valid for target group '%s'.",
-                                        reason.getKey(),
-                                        targetGroup.getDisplayName()
-                                ),
-                                ErrorCode.VALIDATION_FAILED
-                                )
-                        );
-                    }
+        // Check current group constraint
+        if (!reasonKey.isValidForCurrentGroup(currentGroup)) {
+            throw new ApiException(
+                    String.format(
+                            "Selected reason '%s' is not valid from current group '%s'.",
+                            reasonKey,
+                            currentGroup != null ? currentGroup.getDisplayName() : "(unknown)"
+                    ),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
 
-                    return Mono.empty();
-                });
+        // Check target group constraint
+        if (!reasonKey.isValidForTargetGroup(targetGroup)) {
+            throw new ApiException(
+                    String.format(
+                            "Selected reason '%s' is not valid for target group '%s'.",
+                            reasonKey,
+                            targetGroup != null ? targetGroup.getDisplayName() : "(unknown)"
+                    ),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
+
+        // Check operation context constraint
+        if (!reasonKey.isValidForContext(context)) {
+            throw new ApiException(
+                    String.format(
+                            "Selected reason '%s' is not valid for the '%s' operation context.",
+                            reasonKey,
+                            context != null ? context.getDisplayName() : "(unknown)"
+                    ),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
     }
 
 }

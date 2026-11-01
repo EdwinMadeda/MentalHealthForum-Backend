@@ -22,7 +22,7 @@ public interface UserAuditService {
             UserAuditSnapshot oldValue,
             UserAuditSnapshot newValue,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     );
 
@@ -33,7 +33,7 @@ public interface UserAuditService {
             GroupPath oldGroup,
             GroupPath newGroup,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     );
 
@@ -43,7 +43,7 @@ public interface UserAuditService {
             Boolean oldEnabled,
             Boolean newEnabled,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     );
 
@@ -60,7 +60,7 @@ public interface UserAuditService {
             GroupPath oldGroup,
             GroupPath newGroup,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     );
 
@@ -68,7 +68,7 @@ public interface UserAuditService {
     Mono<UserAuditLogEntity> logInviteRevoked(
             UUID userId,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     );
 
@@ -104,12 +104,6 @@ public interface UserAuditService {
             UserHistorySortField sortBy,
             String sortDirection,
             ViewerContext viewerContext);
-
-    //  Retrieves active reason definitions for a specific action type.
-    Flux<UserAuditReasonDefinitionDto> getReasonDefinition(UserAuditAction actionType);
-
-    // Retrieves a reason definition by its key.
-    Mono<UserAuditReasonDefinitionDto> getReasonDefinition(UserAuditReasonKey key);
 
     // Retrieves all active reason definitions.
     Mono<List<UserAuditReasonDefinitionGroupedDto>> getAllReasonDefinitions();

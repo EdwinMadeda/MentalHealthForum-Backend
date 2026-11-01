@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
@@ -41,6 +42,11 @@ public class PendingAdminInviteResponse {
 
     // Rich onboarding stage details including tooltips
     private EnumDetailResponse currentStage;
+
+    // Raw stage enum for backend logic (context derivation, etc.)
+    // Hidden from the wire — the frontend uses currentStage (EnumDetailResponse).
+    @JsonIgnore
+    private OnboardingStage currentStageEnum;
 
     // Expiry fields
     private Instant expiresAt;

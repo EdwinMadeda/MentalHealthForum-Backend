@@ -41,3 +41,5 @@ out/
 
 ### Project temp files ###
 TODO*.md
+
+/changes_made.txt

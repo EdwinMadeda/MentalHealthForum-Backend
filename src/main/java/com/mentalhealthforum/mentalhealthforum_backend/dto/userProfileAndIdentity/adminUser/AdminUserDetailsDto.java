@@ -27,7 +27,7 @@ public record AdminUserDetailsDto<T>(
         UserType type,                          // SYNCED or PENDING
         T result,                               // UserResponse OR PendingAdminInviteDto
         GroupPath currentGroup,                 // Current primary group
-        List<AvailableGroup> availableGroups,   // Context-aware dropdown options
+        GroupsAndActions available,             // Context-aware dropdown options
         List<UserHistoryEntry> recentHistory,   // Recent history
         String guidelines                       // Next-step guidance                     // Next-step guidance
 ) {}

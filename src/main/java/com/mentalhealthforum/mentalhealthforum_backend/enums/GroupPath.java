@@ -115,7 +115,7 @@ public enum GroupPath {
                 .build();
     }
 
-    private GroupPathDetailResponse toDetailedResponse() {
+    public GroupPathDetailResponse toDetailedResponse() {
         return GroupPathDetailResponse.builder()
                 .name(this.name())
                 .displayName(this.displayName)

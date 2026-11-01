@@ -3,6 +3,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.model;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.UserAuditSnapshot;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditAction;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditReasonKey;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.JsonUtils;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -23,7 +24,7 @@ import java.util.UUID;
  *   <li>What action was performed ({@code action_type})</li>
  *   <li>Previous and new values ({@code old_value}, {@code new_value})</li>
  *   <li>Who performed it ({@code performed_by})</li>
- *   <li>Optional reason ({@code reason_definition_id}, {@code custom_reason})</li>
+ *   <li>Optional reason ({@code reason_key}, {@code custom_reason})</li>
  * </ul>
  *
  * <p><b>Note:</b> This log is append-only. Undo/Redo is achieved by adding
@@ -54,8 +55,8 @@ public class UserAuditLogEntity {
     @Column("performed_by")
     private UUID performedBy; // Keycloak ID of the admin who performed the action
 
-    @Column("reason_definition_id")
-    private UUID reasonDefinitionId; // FK to user_audit_reason_definitions (nullable)
+    @Column("reason_key")
+    private UserAuditReasonKey reasonKey; // Direct enum constant (nullable)
 
     @Column("custom_reason")
     private String customReason;
@@ -69,13 +70,13 @@ public class UserAuditLogEntity {
             UserAuditSnapshot oldValue,
             UserAuditSnapshot newValue,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     ){
         this.userId = userId;
         this.actionType = actionType;
         this.performedBy = performedBy;
-        this.reasonDefinitionId = reasonDefinitionId;
+        this.reasonKey = reasonKey;
         this.customReason = customReason;
         this.createdAt = Instant.now();
 

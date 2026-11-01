@@ -1,5 +1,7 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
+
 import java.util.List;
 
 /**
@@ -8,14 +10,14 @@ import java.util.List;
  *
  * @param <T> The type of the operation result data
  * @param result The actual operation result
- * @param availableGroups Groups available for the next operation
+ * @param available Groups & Actions available for the next operation
  * @param context The context to interpret the available groups
  * @param guidelines Optional helpful message for the user
  */
 public record OperationResponse<T>(
    T result,
-   List<AvailableGroup> availableGroups,
-   GroupContext context,
+   GroupsAndActions available,
+   EnumDetailResponse context,
    String guidelines,
    List<UserHistoryEntry> recentHistory
 ) {}

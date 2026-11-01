@@ -1,6 +1,5 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
-import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.filters.FilterMetadata;
@@ -18,10 +17,8 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditReasonKey;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.UserHistorySortField;
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InvalidPaginationException;
 import com.mentalhealthforum.mentalhealthforum_backend.model.UserAuditLogEntity;
-import com.mentalhealthforum.mentalhealthforum_backend.model.UserAuditReasonDefinitionEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.AppUserRepository;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.UserAuditLogRepository;
-import com.mentalhealthforum.mentalhealthforum_backend.repository.UserAuditReasonDefinitionRepository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,16 +52,13 @@ public class UserAuditServiceImpl implements UserAuditService {
     private static final int RECENT_HISTORY_LIMIT = 5;
 
     private final UserAuditLogRepository auditLogRepository;
-    private final UserAuditReasonDefinitionRepository auditReasonDefinitionRepository;
     private final AppUserRepository appUserRepository;
 
 
     public UserAuditServiceImpl(
             UserAuditLogRepository auditLogRepository,
-            UserAuditReasonDefinitionRepository auditReasonDefinitionRepository,
             AppUserRepository appUserRepository) {
         this.auditLogRepository = auditLogRepository;
-        this.auditReasonDefinitionRepository = auditReasonDefinitionRepository;
         this.appUserRepository = appUserRepository;
 
     }
@@ -81,7 +75,7 @@ public class UserAuditServiceImpl implements UserAuditService {
             UserAuditSnapshot oldValue,
             UserAuditSnapshot newValue,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     ){
         UserAuditLogEntity auditLog = new UserAuditLogEntity(
@@ -90,7 +84,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                 oldValue,
                 newValue,
                 performedBy,
-                reasonDefinitionId,
+                reasonKey,
                 customReason
         );
 
@@ -105,7 +99,7 @@ public class UserAuditServiceImpl implements UserAuditService {
             GroupPath oldGroup,
             GroupPath newGroup,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     ){
         UserAuditAction action = UserAuditAction.forGroupChange(context, oldGroup, newGroup);
@@ -116,7 +110,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                 UserAuditSnapshot.forGroup(oldGroup),
                 UserAuditSnapshot.forGroup(newGroup),
                 performedBy,
-                reasonDefinitionId,
+                reasonKey,
                 customReason
         );
 
@@ -129,7 +123,7 @@ public class UserAuditServiceImpl implements UserAuditService {
             Boolean oldEnabled,
             Boolean newEnabled,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     ){
         UserAuditAction action = UserAuditAction.forEnabledChange(newEnabled);
@@ -140,7 +134,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                 UserAuditSnapshot.forEnabled(oldEnabled),
                 UserAuditSnapshot.forEnabled(newEnabled),
                 performedBy,
-                reasonDefinitionId,
+                reasonKey,
                 customReason
         );
 
@@ -172,7 +166,7 @@ public class UserAuditServiceImpl implements UserAuditService {
             GroupPath oldGroup,
             GroupPath newGroup,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     ){
         return logAction(
@@ -181,7 +175,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                 UserAuditSnapshot.forGroup(oldGroup),
                 UserAuditSnapshot.forGroup(newGroup),
                 performedBy,
-                reasonDefinitionId,
+                reasonKey,
                 customReason
         );
 
@@ -192,7 +186,7 @@ public class UserAuditServiceImpl implements UserAuditService {
     public Mono<UserAuditLogEntity> logInviteRevoked(
             UUID userId,
             UUID performedBy,
-            UUID reasonDefinitionId,
+            UserAuditReasonKey reasonKey,
             String customReason
     ){
         return logAction(
@@ -201,7 +195,7 @@ public class UserAuditServiceImpl implements UserAuditService {
                 null,
                 null,
                 performedBy,
-                reasonDefinitionId,
+                reasonKey,
                 customReason
         );
 
@@ -372,29 +366,31 @@ public class UserAuditServiceImpl implements UserAuditService {
     // REASON DEFINITION RETRIEVAL
     // ============================================================
 
-    //  Retrieves active reason definitions for a specific action type.
-    @Override
-    public Flux<UserAuditReasonDefinitionDto> getReasonDefinition(UserAuditAction actionType){
-        return auditReasonDefinitionRepository
-                .findByActionTypeAndIsActiveTrueOrderBySortOrderAsc(actionType)
-                .map(this::toUserAuditReasonDefinitionDto);
-    }
-
-    // Retrieves a reason definition by its key.
-    @Override
-    public Mono<UserAuditReasonDefinitionDto> getReasonDefinition(UserAuditReasonKey key){
-        return auditReasonDefinitionRepository
-                .findByKey(key)
-                .map(this::toUserAuditReasonDefinitionDto);
-    }
-
     // Retrieves all active reason definitions.
     @Override
     public Mono<List<UserAuditReasonDefinitionGroupedDto>> getAllReasonDefinitions(){
-        return auditReasonDefinitionRepository
-                .findByIsActiveTrueOrderByActionTypeAscSortOrderAsc()
-                .collectList()
-                .map(this::groupByActionType);
+        List<UserAuditReasonDefinitionGroupedDto> groupedDefinitions = Arrays.stream(UserAuditReasonKey.values())
+                .collect(Collectors.groupingBy(
+                        UserAuditReasonKey::getActionType,
+                        Collectors.mapping(UserAuditReasonKey::toDto, Collectors.toList())
+                ))
+                .entrySet().stream()
+                .map(entry -> {
+                    UserAuditAction actionType = entry.getKey();
+                    List<UserAuditReasonDefinitionDto> sortedReasons = entry.getValue().stream()
+                            .sorted(Comparator.comparingInt(UserAuditReasonDefinitionDto::sortOrder))
+                            .toList();
+
+                    return new UserAuditReasonDefinitionGroupedDto(
+                            actionType,
+                            actionType.getDisplayName(),
+                            sortedReasons
+                    );
+                })
+                .sorted(Comparator.comparing(group -> group.actionType().ordinal()))
+                .toList();
+
+        return Mono.just(groupedDefinitions);
     }
 
     /**
@@ -410,7 +406,6 @@ public class UserAuditServiceImpl implements UserAuditService {
             return Mono.just(new EnrichedHistoryData(
                     List.of(),
                     List.of(),
-                    Map.of(),
                     Map.of()
             ));
         }
@@ -418,13 +413,6 @@ public class UserAuditServiceImpl implements UserAuditService {
         UUID viewerId = UUID.fromString(viewerContext.getUserId());
         boolean isAdmin = viewerContext.isAdmin();
         boolean isModeratorOrAdmin = viewerContext.isModeratorOrAdmin();
-
-        // Collect unique reason definition IDs
-        List<UUID> reasonIds = auditLogs.stream()
-                .map(UserAuditLogEntity::getReasonDefinitionId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
 
         List<UUID> allUserIds = auditLogs.stream()
                 .flatMap(auditLog -> Stream.of(auditLog.getPerformedBy(), auditLog.getUserId()))
@@ -439,18 +427,8 @@ public class UserAuditServiceImpl implements UserAuditService {
                     .findUserProjectionsByKeycloakIds(allUserIds, viewerId, isAdmin, isModeratorOrAdmin)
                     .collectMap(UserProjection::keycloak_id);
 
-        // Batch fetch reasons
-        Mono<Map<UUID, UserAuditReasonDefinitionDto>> reasonsMap = reasonIds.isEmpty()
-                ? Mono.just(Map.of())
-                : auditReasonDefinitionRepository.findAuditReasonDefinitionByIds(reasonIds)
-                  .map(this::toUserAuditReasonDefinitionDto)
-                  .collectMap(UserAuditReasonDefinitionDto::id)
-                  .defaultIfEmpty(Map.of());
-
-        return Mono.zip(usersMap, reasonsMap)
-                .map(tuple -> {
-                    Map<UUID, UserProjection> users = tuple.getT1();
-                    Map<UUID, UserAuditReasonDefinitionDto> reasonDefinitions = tuple.getT2();
+        return usersMap
+                .map(users -> {
 
                     List<UserHistoryEntry> entries = auditLogs.stream()
                             .map(auditLog -> {
@@ -466,15 +444,15 @@ public class UserAuditServiceImpl implements UserAuditService {
 
                                 UserDetails targetUserDetails = targetUser != null ? targetUser.toMinimalUserDetails(viewerContext) : UserDetails.defaultUser();
 
-                                UserAuditReasonDefinitionDto suggestedReason = auditLog.getReasonDefinitionId() != null
-                                        ? reasonDefinitions.get(auditLog.getReasonDefinitionId())
+                                UserAuditReasonDefinitionDto suggestedReason = auditLog.getReasonKey() != null
+                                        ? auditLog.getReasonKey().toDto()
                                         : null;
 
                                 return mapToHistoryEntryWithData(auditLog, performedByDetails, targetUserDetails, suggestedReason);
                             })
                             .toList();
 
-                    return new EnrichedHistoryData(entries, auditLogs, users, reasonDefinitions);
+                    return new EnrichedHistoryData(entries, auditLogs, users);
                 });
 
     }
@@ -486,8 +464,7 @@ public class UserAuditServiceImpl implements UserAuditService {
     private record EnrichedHistoryData(
        List<UserHistoryEntry> entries,
        List<UserAuditLogEntity> records,
-       Map<UUID, UserProjection> users,
-       Map<UUID, UserAuditReasonDefinitionDto> reasons
+       Map<UUID, UserProjection> users
     ){}
 
 
@@ -648,38 +625,5 @@ public class UserAuditServiceImpl implements UserAuditService {
                 .map(UserHistorySortField::toSortOption)
                 .toList();
     }
-
-
-    private List<UserAuditReasonDefinitionGroupedDto> groupByActionType(List<UserAuditReasonDefinitionEntity> entities){
-        return entities.stream()
-                .collect(Collectors.groupingBy(UserAuditReasonDefinitionEntity::getActionType))
-                .entrySet().stream()
-                .map(entry -> new UserAuditReasonDefinitionGroupedDto(
-                        entry.getKey(),
-                        entry.getKey().getDisplayName(),
-                        entry.getValue().stream()
-                                .map(this::toUserAuditReasonDefinitionDto)
-                                .toList()
-                ))
-                .sorted(Comparator.comparing(group -> group.actionType().ordinal()))
-                .toList();
-
-    }
-
-    private UserAuditReasonDefinitionDto toUserAuditReasonDefinitionDto(UserAuditReasonDefinitionEntity auditReason){
-
-        EnumDetailResponse userAuditActionDetail = auditReason.getActionType().toDetail();
-
-        return new UserAuditReasonDefinitionDto(
-                 auditReason.getId(),
-                 auditReason.getKey(),
-                 auditReason.getDescription(),
-                 userAuditActionDetail,
-                auditReason.getIsActive(),
-                auditReason.getSortOrder()
-        );
-
-    }
-
 
 }

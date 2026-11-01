@@ -111,6 +111,21 @@ MEMBERS_NEW → MEMBERS_ACTIVE → MEMBERS_TRUSTED → MODERATORS_PEER → MODER
 * Admin/Superadmin can correct improperly assigned admin tiers.
 * Must correct back to: `MEMBERS_NEW` or `MODERATORS_PROFESSIONAL`.
 
+### 5.4a Correction Flow (Synced Users — deferred)
+
+* Superadmins can correct improperly assigned admin tiers for synced users.
+* Handled by a separate endpoint (`POST /{userId}/administrative-correction`)
+  rather than the standard `updateUserAsAdmin` flow.
+* Bypasses hierarchy validation (the current group is, by definition, improper).
+* See `ADMIN_AUDIT_ARCHITECTURE.md` § 7a.
+
+### 5.5 Revocation (Any Pending User)
+
+* Any pending user can have their invitation revoked — **verified or unverified**.
+* Verification status does **not** affect revocability. The user is still in the lobby until fully onboarded.
+* Revocation is available after reissue (the user is still pending).
+* Revocation is **not** available for synced users (`UserAlreadyActiveException`).
+
 ---
 
 ## 6. Deferred Behaviors
@@ -156,7 +171,7 @@ MEMBERS_NEW → MEMBERS_ACTIVE → MEMBERS_TRUSTED → MODERATORS_PEER → MODER
 | **REISSUE INVITATION** | 5.2, 5.3, 5.4, 7.1 |
 | **UPDATE PENDING INVITE** | 5.3, 5.4, 7.1 |
 | **UPDATE SYNCED USER** | 1.1, 1.2, 1.3, 1.4, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3 |
-| **REVOKE INVITATION** | State checks only |
+| **REVOKE INVITATION** | 5.5 (pending users only; verification status irrelevant) |
 
 ---
 
@@ -208,6 +223,7 @@ MEMBERS_NEW → MEMBERS_ACTIVE → MEMBERS_TRUSTED → MODERATORS_PEER → MODER
 | **3.1, 3.2 Peer Protection** | `validateSameLevelProtection()` |
 | **4.1, 4.2 System Integrity** | `validateLastUserSafeguard()` |
 | **5.1, 5.2, 5.3, 5.4 Pending Users** | `validateNewInviteGroup()`, `validatePendingInviteGroupTransition()` |
+| **5.5 Revocation (any pending user)** | `revokeInvitation()` (no `isEmailVerified` check) |
 | **7.1, 7.2, 7.3 Group Assignment** | `validateGroupAssignmentPermission()` |
 
 > **Note:** This document reflects the current implementation. The system is designed to be intuitive and self-documenting through context-aware dropdowns and clear feedback, so this markdown is a supplementary reference.

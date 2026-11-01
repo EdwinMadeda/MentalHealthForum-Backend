@@ -393,9 +393,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .map(GroupPath::toDetail)
                 .toList();
 
-        EnumDetailResponse stageDetail = invitation.getCurrentStage() != null
-                ? invitation.getCurrentStage().toDetail()
-                : null;
+        EnumDetailResponse stageDetail = invitation.getCurrentStage().toDetail();
 
         return PendingAdminInviteResponse.builder()
                 .userId(invitation.getKeycloakId())
@@ -410,6 +408,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                 .dateCreated(invitation.getDateCreated())
                 .updatedAt(invitation.getUpdatedAt())
                 .currentStage(stageDetail)
+                .currentStageEnum(invitation.getCurrentStage())
                 .expiresAt(invitation.getExpiresAt())
                 .isExpired(invitation.isExpired())
                 .isEligibleForPurge(invitation.isEligibleForPurge())

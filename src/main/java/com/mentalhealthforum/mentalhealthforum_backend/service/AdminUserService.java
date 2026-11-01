@@ -19,9 +19,11 @@ public interface AdminUserService {
 
     Mono<Void> revokeInvitation(String userId, RevokeInvitationRequest revokeInvitationRequest, ViewerContext viewerContext);
 
-    Mono<List<AvailableGroup>> getAvailableGroups(GroupContext context, String userId, ViewerContext viewerContext);
+    Mono<List<AssignableGroup>> getAssignableGroups(GroupContext context, String userId, ViewerContext viewerContext);
 
     Mono<AdminUserDetailsDto<UserResponse>> getAdminUserDetails(String userId, ViewerContext viewerContext);
 
     Mono<AdminUserDetailsDto<PendingAdminInviteResponse>> getPendingInviteDetails(String userId, ViewerContext viewerContext);
+
+    Mono<List<AvailableAction>> getAvailableActions(GroupContext context, String userId, ViewerContext viewerContext);
 }

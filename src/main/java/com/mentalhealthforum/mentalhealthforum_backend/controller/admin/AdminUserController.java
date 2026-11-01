@@ -265,7 +265,7 @@ public class AdminUserController {
      * This endpoint provides context-aware dropdown options for the frontend.
      */
     @GetMapping("/groups/assignable")
-    public Mono<ResponseEntity<StandardSuccessResponse<List<AvailableGroup>>>> getAssignableGroups(
+    public Mono<ResponseEntity<StandardSuccessResponse<List<AssignableGroup>>>> getAssignableGroups(
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam GroupContext groupContext,
             @RequestParam(required = false) String userId
@@ -273,12 +273,30 @@ public class AdminUserController {
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
-        return adminUserService.getAvailableGroups(groupContext, userId, viewerContext)
+        return adminUserService.getAssignableGroups(groupContext, userId, viewerContext)
                 .map(availableGroups -> ResponseEntity.ok(
                             new StandardSuccessResponse<>("Available groups retrieved successfully", availableGroups)
                     )
                 );
     }
+
+    @GetMapping("/actions/available")
+    public Mono<ResponseEntity<StandardSuccessResponse<List<AvailableAction>>>> getAvailableActions(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam GroupContext groupContext,
+            @RequestParam(required = false) String userId
+    ) {
+
+        ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
+
+        return adminUserService.getAvailableActions(groupContext, userId, viewerContext)
+                .map(availableActions -> ResponseEntity.ok(
+                                new StandardSuccessResponse<>("Available actions retrieved successfully", availableActions)
+                        )
+                );
+    }
+
+
 
     @GetMapping("/audit/reasons")
     public Mono<ResponseEntity<StandardSuccessResponse<List<UserAuditReasonDefinitionGroupedDto>>>> getReasonDefinitions(){

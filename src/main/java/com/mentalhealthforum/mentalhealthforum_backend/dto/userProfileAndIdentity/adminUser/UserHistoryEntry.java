@@ -2,9 +2,9 @@ package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdenti
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditAction;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditReasonKey;
 
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * DTO representing a single audit log entry for a user.
@@ -18,8 +18,8 @@ import java.util.UUID;
  *   <li>When it happened</li>
  * </ul>
  *
- * <p><b>Note:</b> The suggested reason comes from {@code user_audit_reason_definitions}
- * and is nullable. The custom reason is admin-entered and is also nullable.
+ * <p><b>Note:</b> The suggested reason is resolved from {@link UserAuditReasonKey}
+ * in code and is nullable. The custom reason is admin-entered and is also nullable.
  * Both can be present simultaneously.
  */
 public record UserHistoryEntry(
