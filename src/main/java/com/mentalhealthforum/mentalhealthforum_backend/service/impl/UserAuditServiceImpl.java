@@ -102,11 +102,24 @@ public class UserAuditServiceImpl implements UserAuditService {
             UserAuditReasonKey reasonKey,
             String customReason
     ){
-        UserAuditAction action = UserAuditAction.forGroupChange(context, oldGroup, newGroup);
+        // Derive action type:
+        //  - If a reason is provided, its action type wins (enables corrections:
+        //    a valid single-step transition logged as GROUP_CHANGED when the admin
+        //    selected a GROUP_CHANGED-typed reason).
+        //  - If no reason (custom-only), fall back to the hierarchy action
+        //    (first element of the LinkedHashSet returned by forGroupChange).
+        UserAuditAction actionType = (reasonKey != null)
+            ? reasonKey.getActionType()
+            : UserAuditAction.forGroupChange(context, oldGroup, newGroup)
+              .stream()
+              .findFirst()
+              .orElseThrow(() -> new IllegalStateException(
+                    "No action type for context " + context +
+                    " and transition " + oldGroup + " → " + newGroup));
 
         return logAction(
                 userId,
-                action,
+                actionType,
                 UserAuditSnapshot.forGroup(oldGroup),
                 UserAuditSnapshot.forGroup(newGroup),
                 performedBy,

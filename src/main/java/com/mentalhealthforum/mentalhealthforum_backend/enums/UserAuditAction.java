@@ -4,6 +4,9 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.GroupContext;
 import lombok.Getter;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+
 /**
  * Defines all admin-initiated actions that can be logged in the user audit log.
  *
@@ -42,7 +45,7 @@ public enum UserAuditAction {
     // Group changes (pending users only)
     GROUP_CHANGED(
             "Group Changed",
-            "The user was reassigned between groups or membership tracks while still in a pending state."
+            "The user's group was changed for an administrative reason rather than a standard promotion or demotion."
     ),
 
     // Account status
@@ -83,34 +86,53 @@ public enum UserAuditAction {
     }
 
     /**
-     * Determines the UserAuditAction for a group change.
+     * Determines the set of {@link UserAuditAction}s applicable to a group
+     * change in the given context.
+     *
+     * <p>For {@code SYNCED} promotions and demotions, the set contains both the
+     * hierarchy action ({@link #PROMOTED} or {@link #DEMOTED}) and
+     * {@link #GROUP_CHANGED}. This enables the admin to log a valid single-step
+     * transition as a relabeled correction (e.g., selecting a
+     * {@code GROUP_CHANGED}-typed reason such as {@code ROLE_REALIGNMENT}
+     * instead of a {@code PROMOTED}-typed reason).
+     *
+     * <p><b>Iteration order guarantee:</b> the returned {@link LinkedHashSet}
+     * inserts the hierarchy action first. Callers relying on
+     * {@code iterator().next()} to return the hierarchy action (e.g., for
+     * defaulting when no reason is provided) are safe.
+     *
+     * <p>For {@code PENDING} and {@code REISSUE} contexts, the set is a
+     * singleton. For same-group transitions (which should not reach this method
+     * in normal operation), the set is empty.
      */
-    public static UserAuditAction forGroupChange(GroupContext context, GroupPath currentGroup, GroupPath targetGroup){
+    public static LinkedHashSet<UserAuditAction> forGroupChange(GroupContext context, GroupPath currentGroup, GroupPath targetGroup){
 
         if(context == GroupContext.REISSUE){
             // Reissue primary action is INVITE_REISSUED
-            return INVITE_REISSUED;
+            return new LinkedHashSet<>(List.of(INVITE_REISSUED));
         }
 
         if(context == GroupContext.PENDING){
-            return GROUP_CHANGED;
+            return new LinkedHashSet<>(List.of(GROUP_CHANGED));
             // Pending update primary action is GROUP_CHANGED
         }
 
         if(context == GroupContext.SYNCED){
-            // Synced users use PROMOTED/DEMOTED
+            // Synced users primary action is PROMOTED/DEMOTED
             if (GroupPath.isPromotion(currentGroup, targetGroup)) {
-                return PROMOTED;
+                return new LinkedHashSet<>(List.of(PROMOTED, GROUP_CHANGED));
             }
             else if (GroupPath.isDemotion(currentGroup, targetGroup)) {
-                return DEMOTED;
+                return new LinkedHashSet<>(List.of(DEMOTED, GROUP_CHANGED));
             }
-            return GROUP_CHANGED;
+
+            // Same-group transition — should not reach here in normal operation.
+            return new LinkedHashSet<>();
 
         }
 
         // CREATE context - no reason needed
-        return null;
+        return new LinkedHashSet<>();
 
     }
 

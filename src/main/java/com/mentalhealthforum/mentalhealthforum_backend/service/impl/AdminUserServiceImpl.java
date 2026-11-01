@@ -293,7 +293,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         // Validate reason matches action if template provided
         validateReasonMatchesAction(
                 request.reasonKey(),
-                UserAuditAction.INVITE_REISSUED,
+                Set.of(UserAuditAction.INVITE_REISSUED),
                 null,    // no current-group constraint in REISSUE context
                 request.group(),
                 GroupContext.REISSUE
@@ -596,7 +596,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         // Validate reason matches action if template provided
         validateReasonMatchesAction(
                 request.reasonKey(),
-                UserAuditAction.INVITE_REVOKED,
+                Set.of(UserAuditAction.INVITE_REVOKED),
                 null,   // revocation has no current group
                 null,   // revocation has no target group
                 GroupContext.REVOKE
@@ -820,7 +820,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
             // Helper to instantly pre-filter valid reasons for a target group in memory
             Function<GroupPath, List<UserAuditReasonDefinitionDto>> getMatchingReasons =
-                    (targetGroup) -> UserAuditReasonKey.getValidReasons(expectedAuditActionEnum, currentGroup, targetGroup, context);
+                    (targetGroup) -> UserAuditReasonKey.getValidReasons(Set.of(expectedAuditActionEnum), currentGroup, targetGroup, context);
 
             // Correction flow: If currently in an invalid group, allow correction
             boolean needsCorrection = currentGroup != null && (currentGroup != GroupPath.MEMBERS_NEW &&
@@ -835,7 +835,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         currentGroup,
                         true,
                         ActionType.CORRECT,
-                        expectedAuditActionEnum,
+                        Set.of(expectedAuditActionEnum),
                         List.of(),  // no valid reasons — this entry is a warning, not an assignment option
                         "⚠️ User is pending but assigned to '" + currentGroup.getDisplayName() +
                                 "'. Please correct to " +
@@ -848,7 +848,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                     GroupPath.MEMBERS_NEW,
                     GroupPath.MEMBERS_NEW == currentGroup,
                     ActionType.SAME,
-                    expectedAuditActionEnum,
+                    Set.of(expectedAuditActionEnum),
                     getMatchingReasons.apply(GroupPath.MEMBERS_NEW),
                     null
             ));
@@ -859,7 +859,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         GroupPath.MODERATORS_PROFESSIONAL,
                         GroupPath.MODERATORS_PROFESSIONAL == currentGroup,
                         ActionType.SAME,
-                        expectedAuditActionEnum,
+                        Set.of(expectedAuditActionEnum),
                         getMatchingReasons.apply(GroupPath.MODERATORS_PROFESSIONAL),
                         null
                 ));
@@ -964,7 +964,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                     .map(group -> {
                         // Determine action type
                         ActionType action = null;
-                        UserAuditAction expectedAuditActionEnum = null;
+                        Set<UserAuditAction> expectedAuditActionEnums = Set.of();
 
                         GroupContext context = GroupContext.SYNCED;
 
@@ -975,25 +975,25 @@ public class AdminUserServiceImpl implements AdminUserService {
 
                         else if(GroupPath.isPromotion(currentGroup, group)) {
                             action = ActionType.PROMOTE;
-                            expectedAuditActionEnum = UserAuditAction.forGroupChange(context, currentGroup, group);
+                            expectedAuditActionEnums = UserAuditAction.forGroupChange(context, currentGroup, group);
                         }
 
                         else if(GroupPath.isDemotion(currentGroup, group)) {
                             action = ActionType.DEMOTE;
-                            expectedAuditActionEnum = UserAuditAction.forGroupChange(context, currentGroup, group);
+                            expectedAuditActionEnums = UserAuditAction.forGroupChange(context, currentGroup, group);
                         }
 
                         // Pre-filter audit reasons that match this specific action type AND group constraint
                         List<UserAuditReasonDefinitionDto> matchingReasons = List.of();
-                        if(expectedAuditActionEnum != null){
-                            matchingReasons = UserAuditReasonKey.getValidReasons(expectedAuditActionEnum, currentGroup, group, context);
+                        if(!expectedAuditActionEnums.isEmpty()){
+                            matchingReasons = UserAuditReasonKey.getValidReasons(expectedAuditActionEnums, currentGroup, group, context);
                         }
 
                         return new AssignableGroup(
                                 group,
                                 group.equals(currentGroup),
                                 action,
-                                expectedAuditActionEnum,
+                                expectedAuditActionEnums, // set → constructor converts to List<EnumDetailResponse>
                                 matchingReasons,
                                 null
                         );
@@ -1046,7 +1046,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             return List.of(new AvailableAction(
                     UserAuditAction.INVITE_REVOKED.toDetail(),
                     UserAuditReasonKey.getValidReasons(
-                            UserAuditAction.INVITE_REVOKED, null, null, GroupContext.REVOKE
+                            Set.of(UserAuditAction.INVITE_REVOKED), null, null, GroupContext.REVOKE
                     )
             ));
         }).subscribeOn(Schedulers.boundedElastic());
@@ -1081,13 +1081,13 @@ public class AdminUserServiceImpl implements AdminUserService {
             if (!isEnabled) {
                 result.add(new AvailableAction(
                         UserAuditAction.ENABLED.toDetail(),
-                        UserAuditReasonKey.getValidReasons(UserAuditAction.ENABLED, null, null, GroupContext.PENDING)
+                        UserAuditReasonKey.getValidReasons(Set.of(UserAuditAction.ENABLED), null, null, GroupContext.PENDING)
                 ));
             } else {
                 // Enabled — offer DISABLED (no self-check: pending users cannot be the viewer)
                 result.add(new AvailableAction(
                         UserAuditAction.DISABLED.toDetail(),
-                        UserAuditReasonKey.getValidReasons(UserAuditAction.DISABLED, null, null, GroupContext.PENDING)
+                        UserAuditReasonKey.getValidReasons(Set.of(UserAuditAction.DISABLED), null, null, GroupContext.PENDING)
                 ));
             }
 
@@ -1096,7 +1096,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             result.add(new AvailableAction(
                     UserAuditAction.INVITE_REVOKED.toDetail(),
                     UserAuditReasonKey.getValidReasons(
-                            UserAuditAction.INVITE_REVOKED, null, null, GroupContext.REVOKE
+                            Set.of(UserAuditAction.INVITE_REVOKED), null, null, GroupContext.REVOKE
                     )
             ));
 
@@ -1142,7 +1142,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             if(!isEnabled){
                 result.add(new AvailableAction(
                         UserAuditAction.ENABLED.toDetail(),
-                        UserAuditReasonKey.getValidReasons(UserAuditAction.ENABLED, null, null, GroupContext.SYNCED)
+                        UserAuditReasonKey.getValidReasons(Set.of(UserAuditAction.ENABLED), null, null, GroupContext.SYNCED)
                 ));
             }
             else if(!isSelf){
@@ -1151,7 +1151,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 // async count.
                 result.add(new AvailableAction(
                         UserAuditAction.DISABLED.toDetail(),
-                        UserAuditReasonKey.getValidReasons(UserAuditAction.DISABLED, null, null, GroupContext.SYNCED)
+                        UserAuditReasonKey.getValidReasons(Set.of(UserAuditAction.DISABLED), null, null, GroupContext.SYNCED)
                 ));
             }
 
@@ -1844,11 +1844,11 @@ public class AdminUserServiceImpl implements AdminUserService {
 
             GroupPath currentGroup = GroupPath.getPrimaryGroup(currentGroups);
             GroupPath targetGroup = groupChange.group();
-            UserAuditAction expectedAction = UserAuditAction.forGroupChange(context, currentGroup, targetGroup);
+            Set<UserAuditAction> expectedActions = UserAuditAction.forGroupChange(context, currentGroup, targetGroup);
 
             validateReasonMatchesAction(
                     groupChange.reasonKey(),
-                    expectedAction,
+                    expectedActions,
                     currentGroup,
                     targetGroup,
                     context
@@ -1866,7 +1866,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
             validateReasonMatchesAction(
                     enabledChange.reasonKey(),
-                    expectedAction,
+                    Set.of(expectedAction),
                     null,   // enabled changes have no current group
                     null,   // enabled changes have no target group
                     context
@@ -1912,7 +1912,7 @@ public class AdminUserServiceImpl implements AdminUserService {
      */
     private void validateReasonMatchesAction(
             UserAuditReasonKey reasonKey,
-            UserAuditAction expectedAction,
+            Set<UserAuditAction> expectedActions,
             GroupPath currentGroup,
             GroupPath targetGroup,
             GroupContext context
@@ -1921,14 +1921,27 @@ public class AdminUserServiceImpl implements AdminUserService {
             return; // No reason selected, valid
         }
 
-        // Check action type
-        if (reasonKey.getActionType() != expectedAction) {
+        // Empty expected actions means no transition is applicable (e.g., same-group).
+        if(expectedActions.isEmpty()){
             throw new ApiException(
                     String.format(
-                            "Selected reason '%s' is for action type '%s', but the operation is '%s'.",
+                            "Selected reason '%s' was provided, but no group change is being performed. " +
+                                    "Either provide a target group different from the current group, " +
+                                    "or omit the reason.",
+                            reasonKey
+                    ),
+                    ErrorCode.VALIDATION_FAILED
+            );
+        }
+
+        // Check action type
+        if (!expectedActions.contains(reasonKey.getActionType())) {
+            throw new ApiException(
+                    String.format(
+                            "Selected reason '%s' is for action type '%s', but the operation expects one of '%s'.",
                             reasonKey,
                             reasonKey.getActionType(),
-                            expectedAction
+                            expectedActions
                     ),
                     ErrorCode.VALIDATION_FAILED
             );

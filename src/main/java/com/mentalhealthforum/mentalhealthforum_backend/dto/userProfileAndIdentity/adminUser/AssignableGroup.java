@@ -6,6 +6,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.GroupPath;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditAction;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Represents a group available for assignment in dropdowns.
@@ -13,7 +14,7 @@ import java.util.List;
  * @param group The enum name (e.g., "MEMBERS_NEW"), path (e.g., "/members/new"), human-readable name (e.g., "New members") & description
  * @param isCurrent Whether this is the user's current group
  * @param action PROMOTE, DEMOTE, CORRECT, SAME
- * @param expectedAuditAction Audit action expected upon transition detail
+ * @param expectedAuditActions Audit actions expected upon transition (may be multiple for ambiguous transitions)
  * @param validReasons Pre-filtered valid reasons for this exact group
  * @param warningMessage Optional warning message (null if no warning)
  */
@@ -21,7 +22,7 @@ public record AssignableGroup(
         GroupPathDetailResponse group,
         boolean isCurrent,
         EnumDetailResponse action,
-        EnumDetailResponse expectedAuditAction,      // Can be multiples
+        List<EnumDetailResponse> expectedAuditActions,      // Can be multiples
         List<UserAuditReasonDefinitionDto> validReasons,
         String warningMessage
 ) {
@@ -46,7 +47,7 @@ public record AssignableGroup(
             GroupPath groupPath,
             boolean isCurrent,
             ActionType action,
-            UserAuditAction expectedAuditActionEnum,
+            Set<UserAuditAction> expectedAuditActionEnums,
             List<UserAuditReasonDefinitionDto> validReasons,
             String warningMessage
     ){
@@ -54,7 +55,9 @@ public record AssignableGroup(
                 groupPath.toDetailedResponse(),
                 isCurrent,
                 action != null ? action.toDetail() : null,
-                expectedAuditActionEnum != null ? expectedAuditActionEnum.toDetail() : null,
+                expectedAuditActionEnums != null
+                        ? expectedAuditActionEnums.stream().map(UserAuditAction::toDetail).toList()
+                        : List.of(),
                 validReasons != null ? validReasons : List.of(),
                 warningMessage
         );

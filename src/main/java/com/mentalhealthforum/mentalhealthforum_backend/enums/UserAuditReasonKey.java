@@ -4,10 +4,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentit
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.UserAuditReasonDefinitionDto;
 import lombok.Getter;
 
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 /**
  * Defines the predefined reason keys for audit log entries — the single
@@ -520,31 +517,45 @@ public enum UserAuditReasonKey {
     }
 
     /**
-     * Returns the reasons for the given action type that are valid for the
+     * Returns the reasons for the given action types that are valid for the
      * given transition (current group → target group) and operation context.
      *
+     * <p>The {@code actionTypes} set may contain multiple action types when a
+     * transition is ambiguous (e.g., a synced promotion can be logged as
+     * {@code PROMOTED} or {@code GROUP_CHANGED}). The returned list is the
+     * union of reasons matching any action type in the set, filtered by the
+     * current/target/context constraints.
+     *
      * <p>{@code currentGroup} and {@code targetGroup} may be {@code null} when
-     * the caller does not have that dimension available (e.g. revocation has
-     * neither, reissue has target only). Constrained reasons will be filtered
-     * out if the corresponding dimension is null.
+     * the caller does not have that dimension available. Constrained reasons
+     * will be filtered out if the corresponding dimension is null.
      */
     public static List<UserAuditReasonDefinitionDto> getValidReasons(
-            UserAuditAction actionType,
+            Set<UserAuditAction> actionTypes,
             GroupPath currentGroup,
             GroupPath targetGroup,
             GroupContext context
     ) {
-        if (actionType == null) {
+        if (actionTypes == null || actionTypes.isEmpty()) {
             return List.of();
         }
 
+        // Preserve the order of the action types set (LinkedHashSet iteration order).
+        // Reasons are grouped by action type in that order, sorted within each group
+        // by sortOrder.
+        List<UserAuditAction> actionOrder = new ArrayList<>(actionTypes);
+
         return Arrays.stream(values())
-                .filter(reasonKey -> reasonKey.getActionType() == actionType)
+                .filter(reasonKey -> actionTypes.contains(reasonKey.getActionType()))
                 .filter(reasonKey -> reasonKey.isValidForCurrentGroup(currentGroup))
                 .filter(reasonKey -> reasonKey.isValidForTargetGroup(targetGroup))
                 .filter(reasonKey -> reasonKey.isValidForContext(context))
                 .map(UserAuditReasonKey::toDto)
-                .sorted(Comparator.comparingInt(UserAuditReasonDefinitionDto::sortOrder))
+                .sorted(Comparator
+                        .comparingInt((UserAuditReasonDefinitionDto dto) ->
+                                actionOrder.indexOf(dto.actionType()))
+                        .thenComparingInt(UserAuditReasonDefinitionDto::sortOrder)
+                )
                 .toList();
     }
 
