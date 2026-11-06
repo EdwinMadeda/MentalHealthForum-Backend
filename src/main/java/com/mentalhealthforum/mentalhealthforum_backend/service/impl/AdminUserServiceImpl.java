@@ -23,6 +23,7 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.mentalhealthforum.mentalhealthforum_backend.utils.ChangeUtils.*;
 import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUtils.normalizeUnicode;
@@ -85,6 +86,23 @@ import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUti
  *        Rule 1.2 (one level up from MODERATORS_PEER).
  *    7.3 Only superadmins can assign ADMINISTRATORS or SUPER_ADMINISTRATORS.
 
+ * 8. ADMINISTRATIVE CORRECTION (SYNCED USERS ONLY)
+ *    8.1 Superadmin-only operation that bypasses Rule 1.2 (single-step) to
+ *        correct improperly-assigned admin-tier users. Deliberately bypasses
+ *        ONLY hierarchy progression — all other rules still apply.
+ *    8.2 Target group constraints: strictly below current group, non-admin tier
+ *        (not ADMINISTRATORS or SUPER_ADMINISTRATORS), not reachable via standard
+ *        transition. The "not standard-reachable" constraint prevents overlap
+ *        with the standard endpoint (which supports Model A relabeled transitions).
+ *    8.3 All other rules apply: self-modification (self-correction blocked outright,
+ *        unlike standard self-demotion), peer protection (Rules 3.1, 3.2),
+ *        superadmin protection, group assignment permissions (Rules 7.2, 7.3),
+ *        last-superadmin safeguard (Rules 4.1, 4.2).
+ *    8.4 Requires a reason key (UserAuditReasonKey) and explicit acknowledgment
+ *        (acknowledged: true). Reason must be GROUP_CHANGED-typed.
+ *    8.5 Logs as GROUP_CHANGED with the selected reason, regardless of target group.
+ *        The selected reason determines the "why," not the action type.
+
  * ============================================================
  * RULE MAPPINGS BY OPERATION
  * ============================================================
@@ -94,11 +112,13 @@ import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUti
  * UPDATE PENDING INVITE → Rules 5.3, 5.4, 7.1
  * UPDATE SYNCED USER    → Rules 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3
  * REVOKE INVITATION     → Rule 5.5 (pending users only; verification status irrelevant)
+ * ADMINISTRATIVE CORRECTION → Rules 8.1–8.4 (correction-specific), plus all
+ *                              SYNCED-user rules EXCEPT 1.2 (hierarchy progression)
 
  * ============================================================
  * VALIDATION FLOW
  * ============================================================
- * All modifications go through validateTargetUserModification() which enforces:
+ * STANDARD MODIFICATIONS go through validateSyncedUserModification(), which enforces:
  *   1. Self-modification checks (Rules 2.1, 2.2) — self-promotion blocked,
  *      self-demotion allowed, self-disable blocked
  *   2. Same-level protection (Rules 3.1, 3.2)
@@ -106,6 +126,10 @@ import static com.mentalhealthforum.mentalhealthforum_backend.utils.NormalizeUti
  *   4. Hierarchy progression (Rules 1.1, 1.2, 1.3)
  *   5. Group assignment permissions (Rules 7.2, 7.3)
  *   6. System integrity (Rules 4.1, 4.2) — last superadmin safeguard
+
+ * ADMINISTRATIVE CORRECTIONS go through validateSyncedUserAdministrativeCorrection(),
+ * which enforces the same rules EXCEPT hierarchy progression (Rules 1.1, 1.2, 1.3),
+ * plus the correction-specific constraints from Rule 8.2.
  */
 
 @Service
@@ -460,7 +484,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                             )))
                             .flatMap(invitation -> {
                                 // Users in AWAITING_VERIFICATION should use Reissue Invite instead
-                                if (invitation.getCurrentStage() == OnboardingStage.AWAITING_VERIFICATION) {
+                                if(invitation.getCurrentStage().toGroupContext() == GroupContext.REISSUE) {
                                     return Mono.error(new UserNotReadyException(
                                             "User hasn't verified email yet. Use 'Reissue Invite' to send a new invitation."
                                     ));
@@ -520,19 +544,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .flatMap(inAppUsers -> {
                     // If not in app_users, check if they're in the lobby
                     if (!inAppUsers) {
-                        return adminInvitationRepository.existsByKeycloakId(userUUID)
-                                .flatMap(inLobby -> {
-                                    if (inLobby) {
-                                        return Mono.error(new UserNotReadyException(
-                                                "Cannot modify profile: User has not completed onboarding. " +
-                                                        "Use 'Reissue Invite' to manage lobby users."
-                                        ));
-                                    } else {
-                                        return Mono.error(new UserDoesNotExistException(
-                                                "User not found in the local system. Please ensure they're logged in at least once"
-                                        ));
-                                    }
-                                });
+                        return buildPendingUserError(userUUID);
                     }
 
                     // Proceed with Keycloak update
@@ -572,6 +584,93 @@ public class AdminUserServiceImpl implements AdminUserService {
                                                                                 )
                                                                         );
                                                                 }
+                                                            )
+                                            )
+                            );
+                });
+    }
+
+    @Override
+    public Mono<OperationResponse<UserResponse>> administrativeCorrection(String userId, AdministrativeCorrectionRequest request, ViewerContext viewerContext) {
+        UUID userUUID = UUID.fromString(userId);
+
+        // 1. Superadmin check
+        if(!viewerContext.isSuperAdmin()) {
+            return Mono.error(new InsufficientPermissionException(
+                    "Only superadmins can perform administrative corrections of this nature."
+            ));
+        }
+
+        // 2. Acknowledgment check (speed bump)
+        if(!Boolean.TRUE.equals(request.acknowledged())){
+            return Mono.error(new ApiException(
+                    "Administrative correction requires explicit acknowledgement.",
+                    ErrorCode.VALIDATION_FAILED
+            ));
+        }
+
+        // 3. Validate reason is provided (always required for corrections
+        // regardless of global toggle
+        if(request.reasonKey() == null){
+            return Mono.error(new ApiException(
+                    "A reason is required for administrative corrections",
+                    ErrorCode.VALIDATION_FAILED
+            ));
+        }
+
+        return appUserRepository.existsByKeycloakId(userUUID)
+                .flatMap(inAppUsers -> {
+                    // If not in app_users, check if they're in the lobby
+                    if (!inAppUsers) {
+                        return buildPendingUserError(userUUID);
+                    }
+
+                    // Proceed with Keycloak update
+                    return Mono.fromCallable(() -> adminManager.findUserByUserId(userId)
+                                    .orElseThrow(UserDoesNotExistException::new))
+                            .subscribeOn(Schedulers.boundedElastic())
+                            .flatMap(userRep -> {
+                                        GroupChange groupChange = new GroupChange(request.targetGroup(), request.reasonKey(), request.customReason());
+                                        GroupContext context = GroupContext.SYNCED;
+
+                                        GroupPath targetGroup = groupChange.group();
+
+                                        return  validateSyncedUserAdministrativeCorrection(userId, targetGroup, viewerContext)
+                                                .flatMap(currentGroups -> {
+
+                                                        GroupPath currentGroup = GroupPath.getPrimaryGroup(currentGroups);
+
+                                                        validateReasonMatchesAction(
+                                                                groupChange.reasonKey(),
+                                                                Set.of(UserAuditAction.GROUP_CHANGED),
+                                                                currentGroup,
+                                                                targetGroup,
+                                                                context
+                                                        );
+
+                                                        return applyAdministrativeGroupChange(userId, groupChange, currentGroups, viewerContext);
+                                                    }
+                                                );
+                                    }
+                            )
+                            .flatMap(keycloakUserDto ->
+                                    appUserService.getAppUserWithContext(keycloakUserDto, viewerContext)
+                                            .flatMap(userResponse ->
+                                                    getGroupsAndActions(GroupContext.SYNCED, userResponse.getUserId().toString(), viewerContext)
+                                                            .flatMap(groupsAndActions -> {
+                                                                        return  userAuditService.getRecentUserHistory(userResponse.getUserId(), viewerContext)
+                                                                                .collectList()
+                                                                                .map(history ->
+                                                                                        new OperationResponse<>(
+                                                                                                userResponse,
+                                                                                                groupsAndActions,
+                                                                                                GroupContext.SYNCED.toDetail(),
+                                                                                                "Administrative correction applied. " +
+                                                                                                        "The user's group has been adjusted outside the standard hierarchy.",
+                                                                                                history
+                                                                                        )
+                                                                                );
+                                                                    }
                                                             )
                                             )
                             );
@@ -884,6 +983,10 @@ public class AdminUserServiceImpl implements AdminUserService {
      * Rule 1.1, 1.2, 1.3: Full hierarchy based on current user's group
      * Rule 7.2: Regular admins can promote to MODERATORS_PROFESSIONAL
      * Rule 7.3: Only superadmins can assign admin tiers
+     * This method builds two blocks:
+     *      1. Standard block: hierarchy-reachable groups (existing logic).
+     *      2. Correction block: superadmin-only, non-standard-reachable groups
+     *          (appended after, no overlap). See § 7a in ADMIN_AUDIT_ARCHITECTURE.md.
      */
     private Mono<List<AssignableGroup>> getGroupsForSyncedUpdate(String userId, ViewerContext viewerContext){
         if(userId == null){
@@ -905,7 +1008,8 @@ public class AdminUserServiceImpl implements AdminUserService {
 
             boolean isSelfModification = isSelfModification(userId, viewerContext);
 
-            List<GroupPath> groups = new ArrayList<>();
+            // ─── Standard block: hierarchy-reachable groups ───
+            List<GroupPath> reachableGroups = new ArrayList<>();
 
             // Add all other groups from hierarchy (excluding admin tiers if not superadmin)
             for(GroupPath group : GroupPath.getHierarchy()){
@@ -949,13 +1053,14 @@ public class AdminUserServiceImpl implements AdminUserService {
                     if(group == GroupPath.MODERATORS_PROFESSIONAL && GroupPath.isDemotion(currentGroup, group)){
                         continue; // Skip demotion to MODERATORS_PROFESSIONAL
                     }
-                    groups.add(group);
+                    reachableGroups.add(group);
                 }
 
 
             }
 
-            return groups.stream().distinct()
+            List<AssignableGroup> result = reachableGroups.stream()
+                    .distinct()
                     // Reverse order : highest level first (promotion at the top)
                     .sorted((a, b) -> Integer.compare(
                             GroupPath.getHierarchyLevel(b),
@@ -998,7 +1103,63 @@ public class AdminUserServiceImpl implements AdminUserService {
                                 null
                         );
                     })
-                    .toList();
+                    .collect(Collectors.toCollection(ArrayList::new));
+
+            // ─── Correction block: superadmin-only, no-overlap ───
+            // Only when the viewer can actually modify the target user. Peer protection (Rule 3.1, 3.2) and
+            // Self-modification restrictions (Rule 2.1, 2.2) are enforced at validation time;
+            // The dropdown must not present options that would be rejected
+            if(viewerContext.isSuperAdmin()
+                    && !isSelfModification
+                    && !(currentGroup == GroupPath.SUPER_ADMINISTRATORS && viewerGroup == GroupPath.SUPER_ADMINISTRATORS)
+                    && !(currentGroup == GroupPath.ADMINISTRATORS && viewerGroup == GroupPath.ADMINISTRATORS)
+            ){
+                int currentLevel = GroupPath.getHierarchyLevel(currentGroup);
+                Set<GroupPath> reachableSet = new HashSet<>(reachableGroups);
+
+                List<GroupPath> correctionTargets = new ArrayList<>();
+                for(GroupPath group : GroupPath.getHierarchy()){
+                    // Must strictly be below current group
+                    if(GroupPath.getHierarchyLevel(group) >= currentLevel) continue;
+
+                    // Must not be an admin tier
+                    if(group == GroupPath.ADMINISTRATORS || group == GroupPath.SUPER_ADMINISTRATORS) continue;
+
+                    // Must not be in the standard block (no overlap)
+                    if(reachableSet.contains(group)) continue;
+
+                    correctionTargets.add(group);
+
+
+                 }
+
+                //  Sort correction targets by hierarchy level (highest first, matching standard block)
+                correctionTargets.sort((a, b) -> Integer.compare(
+                        GroupPath.getHierarchyLevel(b),
+                        GroupPath.getHierarchyLevel(a)
+                ));
+
+                for(GroupPath group : correctionTargets) {
+                    Set<UserAuditAction> correctionActions = Set.of(UserAuditAction.GROUP_CHANGED);
+
+                    List<UserAuditReasonDefinitionDto> correctionReasons =
+                            UserAuditReasonKey.getValidReasons(
+                                    correctionActions, currentGroup, group, GroupContext.SYNCED
+                            );
+
+                    result.add(new AssignableGroup(
+                            group,
+                            false,
+                            ActionType.CORRECT,
+                            correctionActions,
+                            correctionReasons,
+                            "Administrative correction — bypasses hierarchy rules. Superadmin only."
+                    ));
+                }
+
+            }
+
+            return result;
 
         }).subscribeOn(Schedulers.boundedElastic());
 
@@ -1133,8 +1294,13 @@ public class AdminUserServiceImpl implements AdminUserService {
             UserRepresentation userRep = adminManager.findUserByUserId(userId)
                     .orElseThrow(UserDoesNotExistException::new);
 
+            String currentGroupPath = adminManager.getUserPrimaryGroupPath(userRep.getId());
+            GroupPath currentGroup = GroupPath.fromPath(currentGroupPath);
+            GroupPath viewerGroup = GroupPath.getPrimaryGroup(viewerContext.getGroups());
+
             boolean isEnabled = Boolean.TRUE.equals(userRep.isEnabled());
-            boolean isSelf = isSelfModification(userId, viewerContext);
+            boolean isSelfModification = isSelfModification(userId, viewerContext);
+
 
             List<AvailableAction> result = new ArrayList<>();
 
@@ -1145,10 +1311,21 @@ public class AdminUserServiceImpl implements AdminUserService {
                         UserAuditReasonKey.getValidReasons(Set.of(UserAuditAction.ENABLED), null, null, GroupContext.SYNCED)
                 ));
             }
-            else if(!isSelf){
+            else if(!isSelfModification){
                 // Only offer disable if not self. Last-superadmin check is deferred
                 // to validation (validateLastUserSafeguard) because it requires an
                 // async count.
+
+                // Superadmin cannot disable other superadmin
+                if(currentGroup == GroupPath.SUPER_ADMINISTRATORS && viewerGroup == GroupPath.SUPER_ADMINISTRATORS){
+                    return result;
+                }
+
+                // Admin cannot disable other admin
+                if(currentGroup == GroupPath.ADMINISTRATORS && viewerGroup == GroupPath.ADMINISTRATORS){
+                    return result;
+                }
+
                 result.add(new AvailableAction(
                         UserAuditAction.DISABLED.toDetail(),
                         UserAuditReasonKey.getValidReasons(Set.of(UserAuditAction.DISABLED), null, null, GroupContext.SYNCED)
@@ -1302,6 +1479,42 @@ public class AdminUserServiceImpl implements AdminUserService {
         return actions.stream().map(Enum::name).toList();
     }
 
+    /**
+     * Builds a stage-aware "user not ready" error for a pending user.
+     *
+     * <p>Used by endpoints that require a synced user but might be called for a
+     * pending user. The error message names the correct endpoint based on the
+     * user's onboarding stage:
+     * <ul>
+     *   <li>{@code AWAITING_VERIFICATION} (REISSUE context) → "Use 'Reissue Invite'"</li>
+     *   <li>{@code AWAITING_PASSWORD_RESET} / {@code AWAITING_PROFILE_COMPLETION}
+     *       (PENDING context) → "Use 'Update Pending Invite'"</li>
+     * </ul>
+     *
+     * <p>Returns a {@code UserDoesNotExistException} if the user is not in the
+     * lobby either (completely unknown user).
+     */
+    private <T> Mono<OperationResponse<T>> buildPendingUserError(UUID userUUID){
+        return adminInvitationRepository.findByKeycloakId(userUUID)
+                .flatMap(invitation -> {
+                    OnboardingStage stage = invitation.getCurrentStage();
+                    GroupContext context = stage.toGroupContext();
+                    String message = switch (context) {
+                        case REISSUE -> "Cannot modify profile: User has not verified their email yet. " +
+                                "Use 'Reissue Invite' to send a fresh invitation.";
+
+                        case PENDING -> "Cannot modify profile: User is still in onboarding. " +
+                                "Use 'Update Pending Invite' to manage their pending status.";
+
+                        default -> throw new IllegalStateException(
+                                "Unexpected GroupContext '" + context + "' for onboarding stage " + stage);
+                    };
+                    return Mono.<OperationResponse<T>>error(new UserNotReadyException(message));
+                })
+                .switchIfEmpty(Mono.error(new UserDoesNotExistException(
+                        "User not found in the local system. Please ensure they've logged in at least once")));
+    }
+
     // ============================================================
     // PENDING USER OPERATIONS
     // ============================================================
@@ -1421,15 +1634,23 @@ public class AdminUserServiceImpl implements AdminUserService {
 
 
     /**
-     *  Master validation for synced user modifications.
-     * Enforces all security rules in the correct order:
-     *   1. Self-modification checks
-     *   2. Same-level protection
-     *   3. Superadmin protection
-     *   4. Hierarchy progression
-     *   5. System integrity (last-user safeguard)
+     * Master validation for synced user modifications (standard flow).
      *
-     *   <p><b>Rules Applied:</b> 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2
+     * <p>Applies all standard synced-user validation rules in order:
+     * <ol>
+     *   <li>Self-modification checks (Rules 2.1, 2.2)</li>
+     *   <li>Same-level protection (Rules 3.1, 3.2)</li>
+     *   <li>Superadmin protection</li>
+     *   <li>Hierarchy progression (Rules 1.1, 1.2, 1.3) — <b>enforced</b></li>
+     *   <li>Group assignment permission (Rules 7.2, 7.3)</li>
+     *   <li>Last-user safeguard (Rules 4.1, 4.2)</li>
+     * </ol>
+     *
+     * <p><b>Sibling:</b> {@link #validateSyncedUserAdministrativeCorrection}
+     * applies the same rules EXCEPT hierarchy progression — the correction
+     * endpoint bypasses that one rule to allow multi-step downward moves.
+     *
+     * <p><b>Rules Applied:</b> 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3
      */
     private Mono<List<String>> validateSyncedUserModification(
             String targetUserId,
@@ -1439,32 +1660,97 @@ public class AdminUserServiceImpl implements AdminUserService {
     ) {
         return Mono.fromCallable(() -> {
                     // Get target user's current groups
-                    List<String> targetCurrentGroups = adminManager.getUserGroups(targetUserId);
-                    GroupPath targetCurrentGroup = GroupPath.getPrimaryGroup(targetCurrentGroups);
+                    List<String> currentGroups = adminManager.getUserGroups(targetUserId);
+                    GroupPath currentGroup = GroupPath.getPrimaryGroup(currentGroups);
                     GroupPath viewerGroup = GroupPath.getPrimaryGroup(viewerContext.getGroups());
 
                     // 1. Self-modification Protection (Rules 2.1, 2.2)
-                    validateSelfModification(targetUserId, targetCurrentGroup, targetGroup, isEnabled, viewerContext);
+                    validateSelfModification(targetUserId, currentGroup, targetGroup, isEnabled, viewerContext);
 
                     // 2. Same-level Protection (Rules 3.1, 3.2) — SKIP for self-modification
-                    validateSameLevelProtection(targetUserId, targetCurrentGroup, viewerGroup, viewerContext);
+                    validateSameLevelProtection(targetUserId, currentGroup, viewerGroup, viewerContext);
 
                     // 3. Superadmin Protection
-                    validateSuperAdminProtection(targetCurrentGroups,  viewerContext);
+                    validateSuperAdminProtection(currentGroups,  viewerContext);
 
                     // 4. Hierarchy Progression (Rules 1.1, 1.2, 1.3)
-                    validateHierarchyProgression(targetGroup, targetCurrentGroup);
+                    validateHierarchyProgression(targetGroup, currentGroup);
 
                     // 5. Only superadmins can assign admin-level groups
-                    validateGroupAssignmentPermission(targetGroup, targetCurrentGroup, viewerContext);
+                    validateGroupAssignmentPermission(targetGroup, currentGroup, viewerContext);
 
-                    return targetCurrentGroups;
+                    return currentGroups;
                 }).subscribeOn(Schedulers.boundedElastic())
                 .flatMap(currentGroups ->
                         // 5. Last-User Safeguard (Rules 4.1, 4.2)
                         validateLastUserSafeguard(targetGroup, isEnabled, currentGroups)
                 );
     }
+
+    /**
+     * Master validation for synced user administrative corrections.
+     *
+     * <p>Applies all standard synced-user validation rules EXCEPT hierarchy
+     * progression (which is the rule being bypassed):
+     * <ol>
+     *   <li>Self-modification checks (Rules 2.1, 2.2)</li>
+     *   <li>Same-level protection (Rules 3.1, 3.2)</li>
+     *   <li>Superadmin protection</li>
+     *   <li><b>SKIPPED:</b> hierarchy progression (Rules 1.1, 1.2, 1.3)</li>
+     *   <li>Group assignment permission (Rules 7.2, 7.3)</li>
+     *   <li>Last-user safeguard (Rules 4.1, 4.2)</li>
+     * </ol>
+     *
+     * <p>In addition to the standard rules, applies correction-specific
+     * constraints via {@link #validateAdministrativeCorrectionHierarchy}:
+     * target must be strictly below current, non-admin tier, and not
+     * standard-reachable.
+     *
+     * <p><b>Sibling:</b> {@link #validateSyncedUserModification} applies the
+     * same rules INCLUDING hierarchy progression.
+     *
+     * <p><b>Rules Applied:</b> 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3
+     * (hierarchy progression 1.1, 1.2, 1.3 explicitly bypassed)
+     */
+    private Mono<List<String>> validateSyncedUserAdministrativeCorrection(
+            String targetUserId,
+            GroupPath targetGroup,
+            ViewerContext viewerContext
+    ) {
+        // Superadmin check (defense in depth — @PreAuthorize is primary)
+        if(!viewerContext.isSuperAdmin()){
+            return Mono.error(new InsufficientPermissionException("Only superadmins can perform administrative corrections of this nature."));
+        }
+
+        return Mono.fromCallable(() -> {
+                    // Get target user's current groups
+                    List<String> currentGroups = adminManager.getUserGroups(targetUserId);
+                    GroupPath currentGroup = GroupPath.getPrimaryGroup(currentGroups);
+                    GroupPath viewerGroup = GroupPath.getPrimaryGroup(viewerContext.getGroups());
+
+                    // 1. Self-modification Protection (correction variant: rejects self-correction then applies standard checks)
+                    validateSelfModificationForCorrection(targetUserId, currentGroup, targetGroup, viewerContext);
+
+                    // 2. Same-level Protection (Rules 3.1, 3.2) — SKIP for self-modification
+                    validateSameLevelProtection(targetUserId, currentGroup, viewerGroup, viewerContext);
+
+                    // 3. Superadmin Protection
+                    validateSuperAdminProtection(currentGroups,  viewerContext);
+
+                    // 4. Correction-specific constraints (replaces validateHierarchyProgression)
+                    validateAdministrativeCorrectionHierarchy(targetGroup, currentGroup);
+
+                    // 5. Only superadmins can assign admin-level groups
+                    validateGroupAssignmentPermission(targetGroup, currentGroup, viewerContext);
+
+                    return currentGroups;
+                }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(currentGroups ->
+                        // 5. Last-User Safeguard (Rules 4.1, 4.2)
+                        validateLastUserSafeguard(targetGroup, null, currentGroups)
+                );
+    }
+
 
     // ============================================================
     // VALIDATION METHODS (Shared)
@@ -1476,7 +1762,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     // Self-modification validation (Rules 2.1, 2.2).
     private void validateSelfModification(
             String targetUserId,
-            GroupPath targetCurrentGroup,
+            GroupPath currentGroup,
             GroupPath targetGroup,
             Boolean isEnabled,
             ViewerContext viewerContext
@@ -1488,19 +1774,19 @@ public class AdminUserServiceImpl implements AdminUserService {
         // Cannot change group at all (promotion or demotion)
         if (targetGroup != null) {
 
-            if (GroupPath.isPromotion(targetCurrentGroup, targetGroup)) {
+            if (GroupPath.isPromotion(currentGroup, targetGroup)) {
                 throw new InsufficientPermissionException(
                         String.format("You cannot promote yourself from '%s' to '%s'. Promotions require superadmin approval.",
-                                targetCurrentGroup.getDisplayName(),
+                                currentGroup.getDisplayName(),
                                 targetGroup.getDisplayName())
                 );
             }
 
             // Self-demotion is allowed! The last-user safeguard will prevent removing the last super-admin
-            if (GroupPath.isDemotion(targetCurrentGroup, targetGroup)) {
+            if (GroupPath.isDemotion(currentGroup, targetGroup)) {
                 log.info("User {} is demoting themselves from {} to {}",
                         viewerContext.getUserId(),
-                        targetCurrentGroup.getDisplayName(),
+                        currentGroup.getDisplayName(),
                         targetGroup.getDisplayName());
             }
         }
@@ -1513,11 +1799,49 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
     }
 
+    /**
+     * Self-modification validation for administrative corrections.
+     *
+     * <p><b>Difference from the standard flow:</b> corrections are not allowed
+     * on one's own account. The standard flow permits self-demotion (subject to
+     * the last-superadmin guard); corrections bypass hierarchy progression and
+     * could move a superadmin multiple levels down in a single action. That's a
+     * catastrophic-consequence scenario the standard single-step safety net
+     * doesn't cover.
+     *
+     * <p>This method:
+     * <ol>
+     *   <li>Rejects self-correction outright.</li>
+     *   <li>Delegates to {@link #validateSelfModification} for the standard
+     *       self-promotion / self-disable checks (which are no-ops for non-self
+     *       scenarios, but kept for flow symmetry with
+     *       {@link #validateSyncedUserModification}).</li>
+     * </ol>
+     */
+    private void validateSelfModificationForCorrection(
+            String targetUserId,
+            GroupPath currentGroup,
+            GroupPath targetGroup,
+            ViewerContext viewerContext
+    ){
+        if(isSelfModification(targetUserId, viewerContext)){
+            throw new InsufficientPermissionException(
+                    "You cannot perform an administrative correction on your own account. " +
+                            "Use the standard update endpoint for self-demotion."
+            );
+        }
+
+        // Delegate to the standard check for consistency. This is a no-op when
+        // not self-modification, but keeps the flow parallel to
+        // validateSyncedUserModification.
+        validateSelfModification(targetUserId, currentGroup, targetGroup, null, viewerContext);
+    }
+
     // Superadmins cannot modify other superadmins. Admins cannot modify other admins.
     // Self-modification is exempt (self-demotion is allowed).
     private void validateSameLevelProtection(
             String targetUserId,
-            GroupPath targetCurrentGroup,
+            GroupPath currentGroup,
             GroupPath viewerGroup,
             ViewerContext viewerContext) {
 
@@ -1528,14 +1852,14 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         // Superadmin peer protection
-        if (targetCurrentGroup == GroupPath.SUPER_ADMINISTRATORS && viewerGroup == GroupPath.SUPER_ADMINISTRATORS) {
+        if (currentGroup == GroupPath.SUPER_ADMINISTRATORS && viewerGroup == GroupPath.SUPER_ADMINISTRATORS) {
             throw new InsufficientPermissionException(
                     "Superadmins cannot modify other superadmin users."
             );
         }
 
         // Admin peer protection
-        if (targetCurrentGroup == GroupPath.ADMINISTRATORS && viewerGroup == GroupPath.ADMINISTRATORS) {
+        if (currentGroup == GroupPath.ADMINISTRATORS && viewerGroup == GroupPath.ADMINISTRATORS) {
             throw new InsufficientPermissionException(
                     "Admins cannot modify other admin users."
             );
@@ -1617,6 +1941,98 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
 
+    }
+
+    /**
+     * Validates the correction-specific constraints that replace
+     * {@link #validateHierarchyProgression} for administrative corrections.
+     *
+     * <p><b>What this method enforces:</b>
+     * <ol>
+     *   <li>Target must be <em>strictly below</em> the current group
+     *       (hierarchy level). Equal or higher targets are rejected — corrections
+     *       only move users down.</li>
+     *   <li>Target must not be an admin tier ({@code ADMINISTRATORS} or
+     *       {@code SUPER_ADMINISTRATORS}). Corrections land in non-admin groups
+     *       — moving a user to an admin tier is a different operation (promotion,
+     *       or force-assign if ever added).</li>
+     *   <li>Target must not be reachable via standard transition. This prevents
+     *       overlap with the standard block in {@code getGroupsForSyncedUpdate};
+     *       standard-reachable transitions use the standard endpoint (which
+     *       supports corrections via Model A's relabeled transitions).</li>
+     * </ol>
+     *
+     * <p><b>Differences from {@link #validateHierarchyProgression}:</b>
+     * <ul>
+     *   <li>{@code validateHierarchyProgression} enforces <em>single-step</em>
+     *       transitions ({@code isValidTransition}). This method allows
+     *       <em>any distance</em> downward — the whole point of a correction.</li>
+     *   <li>{@code validateHierarchyProgression} allows no-change updates.
+     *       This method requires strict downward movement.</li>
+     *   <li>{@code validateHierarchyProgression} blocks demotion to
+     *       {@code MODERATORS_PROFESSIONAL} from higher tiers. This method
+     *       <em>allows</em> that specific case — it's one of the primary
+     *       correction scenarios.</li>
+     *   <li>Both methods block the same standard-reachable overlaps, but this
+     *       method's overlap check must mirror the standard block's filter
+     *       exactly (including the {@code MODERATORS_PROFESSIONAL} exception).</li>
+     * </ul>
+     */
+    private void validateAdministrativeCorrectionHierarchy(
+            GroupPath targetGroup,
+            GroupPath currentGroup
+    ) {
+
+        // 1. Target must be strictly below current (any distance).
+        //    Unlike validateHierarchyProgression, we allow multi-step moves —
+        //    that's the entire purpose of the correction endpoint.
+        int currentLevel = GroupPath.getHierarchyLevel(currentGroup);
+        int targetLevel = GroupPath.getHierarchyLevel(targetGroup);
+        if(targetLevel >= currentLevel) {
+            throw new InsufficientPermissionException(
+                    String.format(
+                            "Administrative correction target must be below the current group '%s'. Received: '%s'.",
+                            currentGroup.getDisplayName(),
+                            targetGroup.getDisplayName()
+                    )
+            );
+        }
+
+        // 2. Target must not be an admin tier.
+        //    Corrections land in non-admin groups. Moving to an admin tier is a
+        //    different operation (a promotion, or a force-assign if ever added).
+        if(targetGroup == GroupPath.ADMINISTRATORS || targetGroup == GroupPath.SUPER_ADMINISTRATORS) {
+            throw new InsufficientPermissionException(
+                    "Administrative correction cannot target an admin tier. Use a lower tier group."
+            );
+        }
+
+
+        // 3. Target must NOT be reachable via standard transition.
+        //    Mirrors the standard block's filter exactly, including the
+        //    MODERATORS_PROFESSIONAL demotion exclusion below.
+        //
+        //    Rule 1.3 exception: demotion to MODERATORS_PROFESSIONAL is normally
+        //    blocked by validateHierarchyProgression, so it's NOT standard-reachable —
+        //    meaning it's a valid correction target. The flag captures that case.
+        boolean isDemotionToProfessionalModerator = targetGroup == GroupPath.MODERATORS_PROFESSIONAL && GroupPath.isDemotion(currentGroup, targetGroup);
+
+        boolean isStandardReachable =
+                currentGroup == targetGroup ||
+                        (GroupPath.isValidTransition(currentGroup, targetGroup) &&
+                                !(isDemotionToProfessionalModerator));
+
+
+        if(isStandardReachable){
+            throw new InsufficientPermissionException(
+                    String.format(
+                            "Target group '%s' is reachable via standard transition from '%s'. " +
+                            "Use the standard update endpoint for this transition.",
+                            targetGroup.getDisplayName(),
+                            currentGroup.getDisplayName()
+                    )
+            );
+        }
     }
 
     // Only superadmins can assign ADMINISTRATORS or SUPER_ADMINISTRATORS.
@@ -1825,6 +2241,46 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         return auditLogging.thenReturn(keycloakUserDto);
+
+    }
+
+
+    /**
+     * Applies user updates to Keycloak.
+     * Handles both group and enabled status changes.
+     * This is the shared update logic used by both pending and synced user flows.
+     */
+    private Mono<KeycloakUserDto> applyAdministrativeGroupChange(
+            String userId,
+            GroupChange groupChange,
+            List<String> currentGroups,
+            ViewerContext viewerContext
+    ){
+        return Mono.fromCallable(() -> {
+
+                    // Assign the new group
+                    GroupPath targetGroupPath = groupChange.group();
+
+                    adminManager.assignUserToGroup(userId, targetGroupPath);
+                    log.info("Administrative group correction for user {} to {}", userId, targetGroupPath);
+
+                    // Re - fetch the user to get the updated state
+                    UserRepresentation userRep = adminManager.findUserByUserId(userId)
+                            .orElseThrow(UserDoesNotExistException::new);
+
+
+                    return keycloakUserDtoMapper.mapToKeycloakUserDto(userRep);
+                }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(keycloakUserDto ->
+                        userAuditService.logAdministrativeCorrection(
+                                UUID.fromString(userId),
+                                GroupPath.getPrimaryGroup(currentGroups),
+                                groupChange.group(),
+                                UUID.fromString(viewerContext.getUserId()),
+                                groupChange.reasonKey(),
+                                groupChange.customReason()
+                        ).thenReturn(keycloakUserDto)
+                );
 
     }
 

@@ -17,6 +17,8 @@ public interface AdminUserService {
 
     Mono<OperationResponse<UserResponse>> updateUserAsAdmin(String userId, AdminUpdateUserRequest request, ViewerContext viewerContext);
 
+    Mono<OperationResponse<UserResponse>> administrativeCorrection(String userId, AdministrativeCorrectionRequest request, ViewerContext viewerContext);
+
     Mono<Void> revokeInvitation(String userId, RevokeInvitationRequest revokeInvitationRequest, ViewerContext viewerContext);
 
     Mono<List<AssignableGroup>> getAssignableGroups(GroupContext context, String userId, ViewerContext viewerContext);
@@ -26,4 +28,5 @@ public interface AdminUserService {
     Mono<AdminUserDetailsDto<PendingAdminInviteResponse>> getPendingInviteDetails(String userId, ViewerContext viewerContext);
 
     Mono<List<AvailableAction>> getAvailableActions(GroupContext context, String userId, ViewerContext viewerContext);
+
 }

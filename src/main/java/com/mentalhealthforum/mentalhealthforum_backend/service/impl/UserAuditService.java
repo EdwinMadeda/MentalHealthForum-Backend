@@ -26,6 +26,15 @@ public interface UserAuditService {
             String customReason
     );
 
+    Mono<UserAuditLogEntity> logAdministrativeCorrection(
+            UUID userId,
+            GroupPath oldGroup,
+            GroupPath newGroup,
+            UUID performedBy,
+            UserAuditReasonKey reasonKey,
+            String customReason
+    );
+
     // Convenience method for logging group change
     Mono<UserAuditLogEntity> logGroupChange(
             UUID userId,

@@ -159,19 +159,39 @@ MEMBERS_NEW → MEMBERS_ACTIVE → MEMBERS_TRUSTED → MODERATORS_PEER → MODER
 * `ADMINISTRATORS`
 * `SUPER_ADMINISTRATORS`
 
+## 8 Administrative Correction (Synced Users Only)
 
+* Superadmin-only operation. Bypasses hierarchy progression (Rule 1.1, 1.2, 1.3).
+* All other rules apply: self-modification blocked (self-correction rejected),
+  peer protection, superadmin protection, group assignment permissions,
+  last-superadmin safeguard.
+* Target group must be:
+  * Strictly below the current group (any distance).
+  * Not an admin tier (`ADMINISTRATORS` or `SUPER_ADMINISTRATORS`).
+  * Not reachable via standard transition (prevents overlap with the standard
+    endpoint — use the standard endpoint for those).
+* Requires a reason key (`UserAuditReasonKey`).
+* Requires explicit acknowledgment (`acknowledged: true`).
+* Logs as `GROUP_CHANGED` with the selected reason, regardless of target group.
+* **When to use:** correcting improperly-assigned admin-tier users (e.g., a
+  user in `ADMINISTRATORS` who should be `MEMBERS_NEW`), bypassing the multi-step
+  hierarchy walk required by the standard endpoint.
+* **When NOT to use:** for single-step transitions (use the standard endpoint
+  with a `GROUP_CHANGED`-typed reason — Model A), or for self-modification
+  (blocked).
 
 ---
 
 ## Rule Mappings by Operation
 
-| Operation | Rules That Apply |
-| --- | --- |
-| **CREATE USER** | 5.1, 7.1 |
-| **REISSUE INVITATION** | 5.2, 5.3, 5.4, 7.1 |
-| **UPDATE PENDING INVITE** | 5.3, 5.4, 7.1 |
-| **UPDATE SYNCED USER** | 1.1, 1.2, 1.3, 1.4, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3 |
-| **REVOKE INVITATION** | 5.5 (pending users only; verification status irrelevant) |
+| Operation | Rules That Apply                                                                            |
+| --- |---------------------------------------------------------------------------------------------|
+| **CREATE USER** | 5.1, 7.1                                                                                    |
+| **REISSUE INVITATION** | 5.2, 5.3, 5.4, 7.1                                                                          |
+| **UPDATE PENDING INVITE** | 5.3, 5.4, 7.1                                                                               |
+| **UPDATE SYNCED USER** | 1.1, 1.2, 1.3, 1.4, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 7.2, 7.3                                  |
+| **REVOKE INVITATION** | 5.5 (pending users only; verification status irrelevant)                                    |
+| **ADMINISTRATIVE CORRECTION** | 8.1–8.4 (correction-specific), plus all SYNCED-user rules EXCEPT 1.2 (hierarchy progression |
 
 ---
 

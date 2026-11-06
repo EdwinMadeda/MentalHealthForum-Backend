@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -197,20 +198,46 @@ public class AdminUserController {
 
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PostMapping("/{userId}/administrative-correction")
+    public Mono<ResponseEntity<StandardSuccessResponse<OperationResponse<UserResponse>>>> administrativeCorrection(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID userId,
+            @Valid @RequestBody AdministrativeCorrectionRequest administrativeCorrectionRequest){
+
+        ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
+
+        return adminUserService.administrativeCorrection(String.valueOf(userId), administrativeCorrectionRequest, viewerContext)
+                .map(operationResponse -> {
+
+                    StandardSuccessResponse<OperationResponse<UserResponse>> successResponse =
+                            new StandardSuccessResponse<>(
+                                    "Administrative correction applied successfully. "
+                                            + "The user's group has been adjusted outside of standard hierarchy",
+                                    operationResponse
+                            );
+
+                    return ResponseEntity.ok(successResponse);
+
+                });
+
+    }
+
     @PatchMapping("/pending-invites/{userId}/revoke")
     public Mono<ResponseEntity<StandardSuccessResponse<Void>>> revokeInvitation(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID userId,
             @Valid @RequestBody RevokeInvitationRequest revokeInvitationRequest){
-            log.info("Admin revoking invitation for user ID: {}", userId);
+        log.info("Admin revoking invitation for user ID: {}", userId);
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
         return adminUserService.revokeInvitation(String.valueOf(userId), revokeInvitationRequest, viewerContext)
-                    .thenReturn(ResponseEntity.ok(
-                            new StandardSuccessResponse<>("Invitation revoked and user deleted successfully.", null)
-                    ));
+                .thenReturn(ResponseEntity.ok(
+                        new StandardSuccessResponse<>("Invitation revoked and user deleted successfully.", null)
+                ));
     }
+
 
     @PostMapping("/purge-expired")
     public Mono<ResponseEntity<StandardSuccessResponse<Integer>>> purgeExpiredAccounts(){

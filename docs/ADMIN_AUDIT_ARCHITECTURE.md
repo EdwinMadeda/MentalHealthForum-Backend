@@ -704,6 +704,27 @@ makes the correction operation explicit at the API surface, bypasses the
 ambiguous machinery entirely, and establishes the pattern for future
 operations that don't fit the group-assignment model.
 
+### Model A vs Model B — the deliberate asymmetry
+
+**Model A** (relabeled transitions via the standard endpoint) is available to
+any admin. A regular admin promoting a user can pick a `GROUP_CHANGED`-typed
+reason (`ROLE_REALIGNMENT`, `SYSTEM_MIGRATION`, `ERROR_CORRECTION`) instead of
+a `PROMOTED`-typed reason. The transition is still a valid single-step
+promotion; only the audit label differs. Low-risk: hierarchy still constrains.
+
+**Model B** (administrative correction via `POST /administrative-correction`)
+is superadmin-only. Bypasses hierarchy progression, allowing multi-step
+downward moves. High-risk: hierarchy's safety net is bypassed.
+
+**The asymmetry is deliberate.** Relabeling a legal transition is a lower-risk
+operation than bypassing the hierarchy. The audit log records `GROUP_CHANGED`
++ selected reason in both cases; the actor's role (visible in `performed_by`)
+  distinguishes the paths.
+
+**Known limitation:** the audit log alone can't distinguish Model A from Model
+B corrections. If this becomes a compliance concern, add a distinguishing
+reason key (`ADMIN_OVERRIDE`) or a marker field. Deferred until needed.
+
 ---
 
 ## 8. Reason category quick reference

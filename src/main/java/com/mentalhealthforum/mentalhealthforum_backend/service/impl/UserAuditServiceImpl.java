@@ -91,6 +91,28 @@ public class UserAuditServiceImpl implements UserAuditService {
         return auditLogRepository.save(auditLog);
     }
 
+    @Override
+    public Mono<UserAuditLogEntity> logAdministrativeCorrection(
+            UUID userId,
+            GroupPath oldGroup,
+            GroupPath newGroup,
+            UUID performedBy,
+            UserAuditReasonKey reasonKey,
+            String customReason
+    ){
+        // Administrative corrections always log GROUP_CHANGED, regardless of
+        // hierarchy. The selected reason determines the "why," not the action type.
+        return logAction(
+                userId,
+                UserAuditAction.GROUP_CHANGED,
+                UserAuditSnapshot.forGroup(oldGroup),
+                UserAuditSnapshot.forGroup(newGroup),
+                performedBy,
+                reasonKey,
+                customReason
+        );
+    }
+
     // Convenience method for logging group change
     @Override
     public Mono<UserAuditLogEntity> logGroupChange(
@@ -493,7 +515,7 @@ public class UserAuditServiceImpl implements UserAuditService {
     ) {
 
         return new UserHistoryEntry(
-                record.getActionType(),
+                record.getActionType().toDetail(),
                 record.getOldValue(),
                 record.getNewValue(),
                 performedByDetails,

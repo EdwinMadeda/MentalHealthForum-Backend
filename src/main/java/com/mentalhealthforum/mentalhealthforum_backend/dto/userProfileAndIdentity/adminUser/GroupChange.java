@@ -20,7 +20,7 @@ public record GroupChange(
     @ValidAssignableGroup
     GroupPath group,           // The target group (required)
 
-    UserAuditReasonKey reasonKey,   // Optional reason from definitions
+    UserAuditReasonKey reasonKey,   // Optional reason
 
     @Size(max = 500, message = "Custom reason cannot exceed 500 characters")
     String customReason        // Optional custom reason

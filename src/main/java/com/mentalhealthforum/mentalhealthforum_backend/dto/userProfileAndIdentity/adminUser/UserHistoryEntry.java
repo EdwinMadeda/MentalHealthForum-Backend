@@ -1,5 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser;
 
+import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditAction;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.UserAuditReasonKey;
@@ -23,7 +24,7 @@ import java.time.Instant;
  * Both can be present simultaneously.
  */
 public record UserHistoryEntry(
-        UserAuditAction action,                 // PROMOTION, DEMOTION, etc
+        EnumDetailResponse action,                 // PROMOTION, DEMOTION, etc
         UserAuditSnapshot oldValue,             // Raw value (e.g., "/members/new")
         UserAuditSnapshot newValue,             // Raw value (e.g., "/moderators/peer")
 
