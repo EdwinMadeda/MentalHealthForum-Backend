@@ -2,14 +2,13 @@
 
 **This doc covers the architecture and reasoning of the admin audit system.**
 For related docs:
+- **Reusable patterns** (cross-sweep themes): `PATTERN_CATALOGUE.md`
 - **Rules reference** (what's allowed, what's blocked): `SystemsRulesAndDefinitions.md`
 - **Testing checklists**: `TESTING_ADMIN_AUDIT.md`
 - **Reason list** (authoritative source): `UserAuditReasonKey` enum
 - **Availability model types**: `AssignableGroup`, `AvailableAction`, `GroupsAndActions` (Javadocs)
 
 ---
-
-This document captures the architectural decisions made during the sweep...
 
 This document captures the architectural decisions made during the sweep that
 moved predefined audit reasons out of a database seed table
@@ -150,18 +149,21 @@ parallel dimensions, wrapped in `GroupsAndActions`:
 - **`AvailableAction`** — non-group operations: enable, disable, revoke. Each
   entry carries the action type and pre-filtered valid reasons. Only
   currently-applicable actions are included (no "unavailable with warning"
-  entries — see P19's corollary on `validReasons`).
+  entries — see the "informational entries carry empty validReasons" corollary
+  in `PATTERN_CATALOGUE.md` P4).
 
 Both are surfaced via:
 - **Response DTOs** (`AdminUserDetailsDto.available`, `OperationResponse.available`)
 - **Read-only inspection endpoints** (`GET /groups/assignable`,
-  `GET /actions/available`) — see P20 corollary.
+  `GET /actions/available`) — see the "read-only inspection endpoints"
+  corollary in `PATTERN_CATALOGUE.md` P4.
 
 **Context derivation:** when a response is built for a pending user, the
 `GroupContext` is derived from `OnboardingStage.toGroupContext()`, not
 hardcoded. `AWAITING_VERIFICATION` users get `REISSUE` context (they can only
 be reissued or revoked); other pending stages get `PENDING` context (full
-management applies). See P23.
+management applies). See `PATTERN_CATALOGUE.md` P10 (derived properties
+belong on the type).
 
 ---
 
@@ -191,7 +193,8 @@ constraint has a distinct purpose:
 
 **Common mistake:** using a target constraint for a reason that semantically
 describes the current state. This accidentally works when current and target
-sets overlap, and silently misfilters when they don't. See P17.
+sets overlap, and silently misfilters when they don't. See `PATTERN_CATALOGUE.md`
+P7 (current-group and target-group constraints are distinct).
 
 ---
 
@@ -315,415 +318,88 @@ for the audit trail.
 
 ---
 
-## 6. Pattern catalogue (P0–P19)
-
-These patterns emerged during the sweep. They are reusable for the same class
-of refactor elsewhere in the codebase.
-
-### P0 — Never write "intentional" into a benchmark without the owner's confirmation
-
-An observed pattern is evidence, not intent. The benchmark documents *decisions*,
-and only the owner makes decisions. When a pattern looks deliberate, ask. When
-it looks like an oversight, ask. When it looks obvious, ask anyway. A benchmark
-that records an assumption as a decision is worse than no benchmark, because it
-propagates the error to every future reader.
-
-### P1 — Fat, self-describing enums are the single source of truth
-
-Enums carry identity (`name()`), classification (`actionType`,
-`validCurrentGroups`, `validTargetGroups`, `validContexts`), presentation
-(`description`, `sortOrder`, `displayName`), and a uniform `toDetail()` /
-`toDto()` projection. No backing table, no seed script, no migration to forget.
-
-**Rule:** if a lookup table's rows are only ever mutated by a code deployment,
-it's a fat enum in disguise. Inline it.
-
-### P2 — Enum identity is the wire identity
-
-The enum's `name()` is what goes to the DB (as VARCHAR or native enum label)
-and what goes to the frontend (as `key` in DTOs). Renames are breaking;
-additions are safe. Retirement is deferred (no mechanism yet; current posture
-is "crash loudly on drift").
-
-### P3 — Sort order gaps and duplicates are anomalies to be fixed in the same sweep
-
-Renumber each section contiguously at 10-intervals. When inserting a new entry
-mid-section, renumber the tail rather than using a fractional or inconsistent
-interval — the whole section stays contiguous, every value is a multiple of
-10, and no value is skipped. A duplicate sort value is never acceptable.
-
-The only legitimate reason for a non-contiguous sort order is a documented,
-owner-confirmed reservation for a future insertion point — not "it looks that
-way in the DB."
-
-### P4 — Context-rich response wrappers
-
-Wrappers (`OperationResponse<T>`, `AdminUserDetailsDto<T>`, `AssignableGroup`,
-`UserAuditReasonDefinitionGroupedDto`) carry backend-computed state the
-frontend can't derive: available next-step groups, warnings, guidelines,
-reason pre-filters.
-
-Richness earns its weight when it removes a decision from the client. It's
-dead weight when it duplicates a scalar the client already has.
-
-### P5 — Leaf DTOs are named only at construction/consumption, never in wrappers
-
-`UserAuditReasonDefinitionDto` is embedded inside five wrapper types, but none
-of them name it in their signatures. The controller never names it. Removing a
-leaf field was a 4-file change regardless of the fact that 10 endpoints embed
-it.
-
-**Benchmark:** the wrapper design means endpoint count is irrelevant; only
-"files that name the type" matters, and that number is deliberately small.
-
-### P6 — DB native enums are the second source of truth
-
-Drift between Java enum constants and DB enum labels fails loudly at the
-boundary (insert/read time), which is the correct posture given no automated
-tests. A startup verifier (`AuditEnumSchemaVerifier`) is deferred — not
-because it's wrong, but because the audit enums are not the only types with
-this concern, and building a one-off verifier for them would set a precedent
-that doesn't generalize. If drift becomes a recurring failure mode, address it
-in a dedicated cross-cutting sweep.
-
-### P7 — Validators that are pure-enum become synchronous
-
-`validateReasonMatchesAction` converted from `Mono<Void>` to `void` (throwing
-`ApiException` directly). The reactive wrapper was a seed-table artifact — it
-existed because the old version did `auditReasonDefinitionRepository.findById(...)`.
-
-**Rule:** keeping a reactive wrapper after removing the async dependency is
-the same antipattern we're removing elsewhere. The compiler is the verifier:
-any remaining `.then(...)` call site fails to compile, which is the loud
-failure we want.
-
-### P8 — Batch-fetch elimination is the payoff
-
-`enrichedHistoryWithBatchData` collapsed from `Mono.zip(usersMap, reasonsMap)`
-to `usersMap.map(...)`. `EnrichedHistoryData` from 4 fields to 3. `reasonIds`
-+ `findAuditReasonDefinitionByIds` + `defaultIfEmpty(Map.of())` + map stitching
-  — all gone.
-
-**Rule:** when a wrapper record carries a `Map<UUID, DefinitionDto>` field and
-the only producer of that map is a batch-fetch of a lookup table, the entire
-chain is the target.
-
-### P9 — Input DTOs mirror the storage type
-
-`GroupChange`, `EnabledChange`, `ReissueInvitationRequest`,
-`RevokeInvitationRequest` all flipped `UUID reasonDefinitionId` →
-`UserAuditReasonKey reasonKey`. The request record's type now *is* the entity's
-type — no translation layer, no `reasonDefinitionRepository.findById()` at
-validation time.
-
-**Rule:** when the write path's input DTO and the entity disagree on type, the
-DTO is holding a legacy identity that should be replaced.
-
-### P10 — Pre-filtering in-memory replaces SQL-side filtering
-
-`getMatchingReasons.apply(targetGroup)` replaces the old
-`findByActionTypeAndIsActiveTrueOrderBySortOrderAsc(group)` call. The
-`AssignableGroup.validReasons` list is now populated from an in-memory stream at
-construction time.
-
-### P11 — `EnumDetailResponse` is the uniform enum wire format
-
-Every enum that reaches the frontend goes through `.toDetail()` →
-`{name, displayName, description}`. Uniform shape, `@SuperBuilder`, cheap to
-allocate.
-
-### P12 — The condiments principle (pending analysis)
-
-Rich responses are correct when they remove a frontend decision. Three concrete
-redundancy candidates identified, pending field-by-field analysis:
-
-1. `AssignableGroup.expectedAuditAction` vs `AssignableGroup.validReasons[].actionType`
-2. `UserHistoryEntry.suggestedReason.actionType` vs `UserHistoryEntry.action`
-3. `AdminUserDetailsDto.currentGroup` vs `assignableGroups[].isCurrent`
-
-### P13 — Description is a product contract, not a code comment
-
-Every `description` in a fat enum that reaches the frontend is user-facing copy.
-It must be written for the user, not the developer. It must not leak
-implementation details (vendor names, internal system names, DB column names).
-It must be consistent across paired concepts (disable/enable, suspend/lift).
-It must be unambiguous against near-siblings.
-
-### P14 — `validTargetGroups` and context constraints are separate concerns
-
-`validTargetGroups` constrains *which target group* a reason can be used for.
-Context constraints (pending vs. synced) are a *separate* dimension, enforced
-by the caller (`validateAuditReasons` based on `GroupContext`), not encoded in
-the enum.
-
-Do not add `Set<GroupContext>` to the enum's `validTargetGroups` field. They
-are distinct dimensions, both of which must be checked.
-
-### P15 — Description length = new information, not new words
-
-Target 5–12 words. Include one clause of *context* (why/how), not one clause
-of *restatement* (what). If the description can be shortened without losing
-information, shorten it. If it needs a second clause to disambiguate from a
-sibling, add exactly one.
-
-### P16 — Focus on outliers, not symmetry
-
-When the number of items is large, focus attention on the outliers, not on
-standardizing everything for the sake of symmetry. 5 of 47 reasons have
-`validTargetGroups` constraints; 2 have `validCurrentGroups` constraints; 5 have
-`validContexts` constraints. That ratio is correct: constraints exist where the
-reason is semantically tied to a specific dimension. Over-constraining is worse
-than under-constraining.
-
-### P17 — Current-group and target-group constraints are distinct, and both must be checked
-
-`validCurrentGroups` constrains the group a user is *leaving* (their history,
-their demonstrated role). `validTargetGroups` constrains the group they're
-*moving to* (the destination's requirements). A reason may be constrained by
-one, both, or neither. Both checks must pass for the reason to be valid for a
-transition.
-
-**Using a target constraint for a reason that semantically describes the
-current state is a silent bug** — it accidentally works when current and target
-sets overlap, and silently misfilters when they don't. The reclassification of
-`TRUSTED_ESTABLISHED` and `PEER_SUPPORT_EXCELLENCE` from target to current
-during the sweep was a semantic fix, not a refactor.
-
-### P17a — Overlapping constraint pairs between reasons must be disjoint
-
-When two reasons could apply to the same transition, their
-`(current, target)` constraint pairs must be disjoint. Overlap forces the admin
-to choose between near-synonyms, which is a symptom of an ambiguous reason set.
-
-**Resolve by narrowing one or both constraints** so each transition maps to
-exactly one reason. Example: `ADMIN_APPOINTMENT` targets only `ADMINISTRATORS`;
-`ADMIN_PROMOTION` is `ADMINISTRATORS → SUPER_ADMINISTRATORS`. Disjoint on
-target.
-
-### P18 — Nullable constraint arguments are the honest contract for "this dimension doesn't apply"
-
-Passing `null` for `currentGroup` or `targetGroup` means "this caller doesn't
-have this dimension available." The constraint check methods handle `null`
-explicitly: constrained reasons return `false` (invalid), unconstrained reasons
-return `true` (valid).
-
-The alternative — empty set for "unconstrained," plus a separate flag for
-"N/A" — adds complexity without clarity. The `null`-returns-`false` semantics
-is what makes a constrained reason fail loudly when the caller forgot to supply
-a dimension, rather than passing silently.
-
-### P19 — `validReasons` belongs to assignment options, not to informational entries
-
-`AssignableGroup` serves two roles: (a) a real group the admin can assign *to*
-(has `validReasons` because it's a target), and (b) an informational entry
-(current group shown for context, correction warning, terminal-state marker).
-
-For role (b), `validReasons` must be empty — because there is no assignment to
-justify. Passing a non-empty list here is a subtle lie: it suggests the admin
-could assign *to* this group, which contradicts the entry's purpose.
-
-Two examples in the codebase:
-
-- `needsCorrection` block in `getGroupsForPendingOperation` — the current
-  (invalid) group is shown with a warning; `validReasons = List.of()`.
-- `getGroupsForRevoke` — revocation is a terminal action; `validReasons =
-  List.of()`.
-
-### Wording principle — describe authority, not the current holder
-
-When a description says "by an authorized administrator," it names the
-*authority* without naming *who currently holds it*. This survives rule changes
-("superadmins only" → "admins and superadmins") without a copy update.
-
-Apply to any future reason that references a permission gate.
-
-### P20 — Parallel DTOs for parallel concepts
-
-When two concepts are genuinely distinct but often used together, give each
-its own DTO rather than overloading one. `AssignableGroup` (groups you can
-assign) and `AvailableAction` (operations you can perform) are parallel but
-distinct. Merging them into one DTO with nullable fields forces every consumer
-to disambiguate; two DTOs with clean shapes let each consumer handle only what
-it needs.
-
-The wrapper (`GroupsAndActions`) is a *response-shape* concern, not a
-service-level one. The service has two methods (`getAssignableGroups`,
-`getAvailableActions`); the wrapper assembles them at the response layer.
-
-**Corollary — read-only endpoints for availability inspection.** Every
-computed availability dimension should have a read-only inspection endpoint,
-parallel to the response DTO: `GET /groups/assignable` and
-`GET /actions/available`. These let the frontend (and manual testers) inspect
-what's available without performing a mutation.
-
-### P21 — Availability mirrors the *rules* of the operation, not its *guards*
-
-When computing availability (e.g., "is the disable action available for this
-user?"), the method must reflect the *rules* the operation enforces — the
-conditions that determine whether the action is possible. Rules that can be
-checked synchronously with data already in hand (self-modification, current
-enabled state) belong in the discovery method.
-
-But *guards* — state validations that the caller has already performed and
-that are not needed to compute the options — do not. If
-`updatePendingAdminInvite` has already verified the user is not synced before
-calling `getActionsForPending`, the discovery method trusts that guarantee and
-does not duplicate the check.
-
-This mirrors the pattern used by `AssignableGroup` methods, which are
-deliberately dumb about caller state and focus only on computing which groups
-are assignable from the current group.
-
-**Corollary — availability is per-operation, not per-context.** A context may
-allow multiple operations (PENDING allows: group change, enable/disable,
-revoke). Each operation gets its own `AvailableAction` entry. The context
-determines *which* operations are available; each operation's entry carries
-the reasons scoped to *that operation's* context (which may differ from the
-discovery context — e.g., revoke is `REVOKE`-context even when discovered in
-`PENDING`).
-
-**Corollary — availability is about "what's next," not "what's this."** The
-`AvailableAction` and `AssignableGroup` lists tell the frontend what the
-admin can do *next*, not what the current endpoint does. After any operation
-that leaves the user pending, revoke is available. After any operation that
-leaves the user synced, enable/disable is available.
-
-### P22 — Don't abstract over differences you want visible
-
-When two methods look similar but their *rules differ* (self-check applies to
-synced, doesn't apply to pending), extracting a shared helper hides the
-difference and invites future "helpful" edits that break one case. Duplicate
-the small logic, comment the difference, and let the reader see both rules
-side by side. Abstraction is for *identical* logic, not for *similar-looking*
-logic.
-
-**Corollary — validation rules are contracts with the reason set.** If the
-reason set describes scenarios that the validation rules forbid, one of them
-is wrong. The reason set is the authoritative description of what scenarios
-exist; the validation rules must permit all of them (subject to the actual
-security model, not leftover conservatism). In the revoke case, the reason set
-(`USER_REQUEST_REVOKE`, `USER_NO_LONGER_INTERESTED`, etc.) described
-revocations that can happen after verification, but `isEmailVerified` forbade
-them. The rule was a leftover; the reason set was correct.
-
-**Corollary — DTO names should match their endpoint names.**
-`/groups/assignable` returns `AssignableGroup`, not `AvailableGroup`. Align
-the names when the opportunity arises; IntelliJ rename makes it mechanical.
-
-### P23 — Derived properties belong on the type they're derived from, not the caller
-
-When a value is computed from an enum's identity (which context applies,
-which endpoint to call, which UI section to show), the method that computes it
-belongs on the enum. The caller asks "what's your X?", not "here's your
-identity, let me compute your X for you."
-
-- Encapsulates the mapping in one place.
-- Makes the mapping's completeness a compile-time concern (exhaustive switch).
-- Prevents duplication when other callers need the same derivation.
-- Keeps callers focused on their actual job (coordinating between services,
-  not encoding domain mappings).
-
-Example: `OnboardingStage.toGroupContext()` returns the `GroupContext` that
-governs which operations are available at that stage.
-`getPendingInviteDetails` calls `pendingAdminInviteResponse.getCurrentStageEnum().toGroupContext()`
-instead of embedding a switch on the stage.
-
-**Corollary — when deriving a context, use all available state.** "Pending"
-is a *category* of stages, and the stage determines which operations are
-valid. Deriving context from a category instead of the specific state produces
-wrong results for edge cases in the category. Derive from the most specific
-state available.
-
-**Corollary — backend logic fields and wire fields can coexist; hide the
-former from the wire.** When you need a value as its raw type (for switches,
-enum comparisons) but the frontend needs it as a display-ready detail object,
-keep both. `@JsonIgnore` on the raw-typed field hides it from serialization
-while leaving it accessible to Java code. The alternative — removing the wire
-field and having the frontend re-derive display text from the enum name —
-pushes display logic into the frontend, which is the same antipattern as seed
-tables in the DB.
-
----
-
-## 7. Deferred items
+## 6. Deferred items
 
 Items deliberately out of scope for the seed-table sweep, with priority notes.
 These are tracked here so they don't get lost.
 
-| # | Item | Why deferred | Priority |
-|---|---|---|---|
-| D1 | ~~`getGroupsForRevoke` returns empty; reasons not exposed via `getAvailableGroups`~~ | **Closed** — resolved by D2. Revoke reasons are now surfaced via `AvailableAction` in `getActionsForPending`, and `getGroupsForRevoke` was inlined as `Mono.just(List.of())` in `getAssignableGroups`'s switch. | Closed |
-| D2 | ~~`AvailableGroup` can't model enable/disable/revoke/reissue actions~~ | **Shipped.** `AvailableGroup` renamed to `AssignableGroup`. New `AvailableAction` list surfaces non-group operations (enable/disable/revoke) with per-context guards. Both wrapped in `GroupsAndActions`. Parallel read-only endpoints: `GET /groups/assignable` and `GET /actions/available`. See § 2a (Availability model). | Shipped |
-| D3 | `forGroupChange` / `GROUP_CHANGED` correction endpoint | **Design resolved, deferred to implementation.** Solution: new superadmin-only endpoint `POST /{userId}/administrative-correction` that bypasses `forGroupChange` and hierarchy validation, logs `GROUP_CHANGED` explicitly with `ADMIN_CORRECTION` reason (extended to `{PENDING, SYNCED}` context). `GROUP_CHANGED` description expands to cover pending track changes + synced administrative corrections. `forGroupChange` fallback removed (returns `null` for synced non-promotion/non-demotion — fails loudly). See § 7a. | Next architectural item |
-| D4 | `UserAuditReasonKey` class Javadoc | **Closed** — rewritten during D2. | Closed |
-| D5 | `ARCHITECTURE.md` sections | **Closed** — this document. | Closed |
-| D6 | `AuditEnumSchemaVerifier` startup check | **Documented only.** Deferred to app-wide sweep (see P6). | Cross-cutting sweep |
-| D7+D8 | Documents: serving mechanism + frontend mapping | **Merged.** Both resolve when the frontend is built. Serving: classpath + controller. Mapping: frontend concern. See § 4. | Later |
-| D9 | `MENTORSHIP` / `LEADERSHIP_QUALITIES` constraints | Not role-specific; leave unconstrained (see P16). | Closed |
-| D10 | `USER_NO_LONGER_INTERESTED` rename | Not worth the DB migration. | Closed |
-| D11 | ~~Multi-action `getValidReasons`~~ | **Closed** — superseded by D3's correction-endpoint approach. | Closed |
-| D12 | Reactive chain restructuring in `reissueAdminInvitation` | Only needed if a `REISSUE`/`REVOKE` reason gains a `validCurrentGroups` constraint. No such reason exists. | Later |
-| D13 | `getPendingInvites` — optional `isEnabled` filter | Discovered during D2 verification. Not blocking; add when pagination UX needs it. | Future |
+| # | Item | Why deferred | Priority            |
+|---|---|---|---------------------|
+| D1 | ~~`getGroupsForRevoke` returns empty; reasons not exposed via `getAvailableGroups`~~ | **Closed** — resolved by D2. Revoke reasons are now surfaced via `AvailableAction` in `getActionsForPending`, and `getGroupsForRevoke` was inlined as `Mono.just(List.of())` in `getAssignableGroups`'s switch. | Closed              |
+| D2 | ~~`AvailableGroup` can't model enable/disable/revoke/reissue actions~~ | **Shipped.** `AvailableGroup` renamed to `AssignableGroup`. New `AvailableAction` list surfaces non-group operations (enable/disable/revoke) with per-context guards. Both wrapped in `GroupsAndActions`. Parallel read-only endpoints: `GET /groups/assignable` and `GET /actions/available`. See § 2a (Availability model). | Shipped             |
+| D3 | ~~`forGroupChange` / `GROUP_CHANGED` correction endpoint~~ | **Shipped** as Model B. Superadmin-only endpoint `POST /admin/users/{userId}/administrative-correction` bypasses hierarchy progression only. See § 7 for the shipped state. | Shipped |
+| D4 | `UserAuditReasonKey` class Javadoc | **Closed** — rewritten during D2. | Closed              |
+| D5 | `ARCHITECTURE.md` sections | **Closed** — this document. | Closed              |
+| D6 | `AuditEnumSchemaVerifier` startup check | **Documented only.** Deferred to app-wide sweep (see `PATTERN_CATALOGUE.md` prune candidate P6: DB native enums as second source of truth). | Cross-cutting sweep |
+| D7+D8 | Documents: serving mechanism + frontend mapping | **Merged.** Both resolve when the frontend is built. Serving: classpath + controller. Mapping: frontend concern. See § 4. | Later               |
+| D9 | `MENTORSHIP` / `LEADERSHIP_QUALITIES` constraints | Not role-specific; leave unconstrained (see `PATTERN_CATALOGUE.md` P6: focus on outliers, not symmetry). | Closed |
+| D10 | `USER_NO_LONGER_INTERESTED` rename | Not worth the DB migration. | Closed              |
+| D11 | ~~Multi-action `getValidReasons`~~ | **Closed** — superseded by D3's correction-endpoint approach. | Closed              |
+| D12 | Reactive chain restructuring in `reissueAdminInvitation` | Only needed if a `REISSUE`/`REVOKE` reason gains a `validCurrentGroups` constraint. No such reason exists. | Later               |
+| D13 | `getPendingInvites` / `getAllUsers` — optional `isEnabled` filter | Both paginated listings would benefit from an `isEnabled` filter. Discovered during D2/Model B verification. Not blocking; add when pagination UX needs it. | Future |
 
-### 7a. D3 — The `forGroupChange` / `GROUP_CHANGED` correction endpoint
+## 7. Model A and Model B — the two correction paths
 
-**The problem.** `GROUP_CHANGED` is documented as pending-only in
-`UserAuditAction`'s Javadoc, but `forGroupChange` uses it as a fallback for
-synced users whose transition is neither promotion nor demotion. In the
-current linear hierarchy, this fallback is dead code (every synced group
-change is promotion, demotion, or no-op). But it contradicts the
-documentation, and the correction case (`ADMINISTRATORS → MEMBERS_NEW` for a
-synced user) has no fitting reason in the `DEMOTED` set.
+Two mechanisms allow corrections of synced users, distinguished by the level
+of authority required and the operations they bypass.
 
-**The resolved design (deferred to implementation).**
+### Model A — Relabeled transitions (any admin, standard endpoint)
 
-1. **New endpoint:** `POST /{userId}/administrative-correction` —
-   superadmin-only. Bypasses `forGroupChange`, bypasses hierarchy validation
-   (the current group is, by definition, improper), logs `GROUP_CHANGED`
-   explicitly with `ADMIN_CORRECTION` reason.
+Any admin can log a valid single-step transition as `GROUP_CHANGED` by
+selecting a `GROUP_CHANGED`-typed reason (`ROLE_REALIGNMENT`,
+`SYSTEM_MIGRATION`, `ERROR_CORRECTION`). The transition still obeys the
+hierarchy — it's a legal promotion or demotion — only the audit label differs.
 
-2. **`GROUP_CHANGED` description expands:** "The user was reassigned between
-   groups outside the standard promotion/demotion flow — either a pending
-   track change or an administrative correction of an improperly-assigned
-   synced user."
+**How it works:** `forGroupChange` returns a set of applicable actions. For
+synced promotions/demotions, the set is `{PROMOTED/DEMOTED, GROUP_CHANGED}`.
+The dropdown shows reasons from both action types. When the admin selects a
+`GROUP_CHANGED`-typed reason, the log records `GROUP_CHANGED` (the reason's
+action type wins over the hierarchy action).
 
-3. **`ADMIN_CORRECTION` context expands:** from `{PENDING}` to
-   `{PENDING, SYNCED}`.
+**Safety net:** the hierarchy still constrains — the transition must be valid
+(single-step). Model A is a relabel, not a bypass.
 
-4. **`forGroupChange` fallback removed:** returns `null` for synced
-   non-promotion/non-demotion transitions. Fails loudly at the validation
-   boundary. (Assumption: no lateral moves exist in the current linear
-   hierarchy. Documented, not defended against — if lateral moves are ever
-   added, this decision is revisited.)
+### Model B — Administrative correction (superadmin only, dedicated endpoint)
 
-**Why a separate endpoint, not a reason-level tie-breaker.** Multiple
-approaches were considered (`Set<UserAuditAction>` at `forGroupChange` with
-reason-driven resolution, two-entry dropdowns, hierarchy bypass in
-`validateSyncedUserModification`). A separate endpoint is the cleanest: it
-makes the correction operation explicit at the API surface, bypasses the
-ambiguous machinery entirely, and establishes the pattern for future
-operations that don't fit the group-assignment model.
+Superadmins can correct an improperly-assigned synced user via
+`POST /admin/users/{userId}/administrative-correction`. The endpoint bypasses
+hierarchy progression — the user can be moved any number of levels down in a
+single action.
 
-### Model A vs Model B — the deliberate asymmetry
+**How it works:** the endpoint validates that the target is strictly below the
+current group, is not an admin tier, and is not reachable via standard
+transition. Then it applies the change and logs `GROUP_CHANGED` with the
+selected reason. The dropdown exposes correction targets via
+`AssignableGroup` entries with `ActionType.CORRECT` — a separate block from
+the standard hierarchy-reachable groups.
 
-**Model A** (relabeled transitions via the standard endpoint) is available to
-any admin. A regular admin promoting a user can pick a `GROUP_CHANGED`-typed
-reason (`ROLE_REALIGNMENT`, `SYSTEM_MIGRATION`, `ERROR_CORRECTION`) instead of
-a `PROMOTED`-typed reason. The transition is still a valid single-step
-promotion; only the audit label differs. Low-risk: hierarchy still constrains.
+**Safety net:** all other rules still apply — self-modification is blocked
+(self-correction is not allowed), peer protection applies (a superadmin can't
+correct another superadmin), the last-superadmin guard applies, group
+assignment permissions apply, and the correction must be acknowledged
+explicitly (`acknowledged: true`). Only hierarchy progression is bypassed.
 
-**Model B** (administrative correction via `POST /administrative-correction`)
-is superadmin-only. Bypasses hierarchy progression, allowing multi-step
-downward moves. High-risk: hierarchy's safety net is bypassed.
+### The deliberate asymmetry
 
-**The asymmetry is deliberate.** Relabeling a legal transition is a lower-risk
-operation than bypassing the hierarchy. The audit log records `GROUP_CHANGED`
-+ selected reason in both cases; the actor's role (visible in `performed_by`)
-  distinguishes the paths.
+Model A is available to any admin; Model B requires superadmin. This is
+intentional:
 
-**Known limitation:** the audit log alone can't distinguish Model A from Model
-B corrections. If this becomes a compliance concern, add a distinguishing
-reason key (`ADMIN_OVERRIDE`) or a marker field. Deferred until needed.
+- **Model A is a relabel.** The hierarchy still constrains what's possible.
+  The admin is relabeling a legal transition. Low risk.
+- **Model B is a bypass.** The hierarchy's single-step safety net (which
+  forces multiple confirmations) doesn't apply. The superadmin commits to a
+  multi-step move in one action. High risk, so higher authority.
+
+### Known limitation
+
+The audit log records `GROUP_CHANGED` + selected reason in both cases. The
+actor's role (visible in `performed_by`) distinguishes the paths, but the log
+alone can't tell whether a `GROUP_CHANGED` entry came from Model A (any admin,
+standard endpoint) or Model B (superadmin, correction endpoint).
+
+**If this becomes a compliance concern**, add a distinguishing reason key
+(`ADMIN_OVERRIDE` for Model B) or a marker field. **Deferred until needed** —
+the reason itself captures the "why," and the actor captures the "who."
 
 ---
 
@@ -749,12 +425,13 @@ For the enum's internal grouping (see `UserAuditReasonKey` for full details):
 - **Frontend contract details.** The response shapes (`OperationResponse`,
   `AdminUserDetailsDto`, `AssignableGroup`, `AvailableAction`,
   `GroupsAndActions`, `UserHistoryEntry`) are documented in their respective
-  DTO Javadocs. The condiments analysis (P12) is deferred to frontend-build
+  DTO Javadocs. Response richness analysis is deferred to frontend-build
   time, because field-level trimming requires knowing what the frontend
   actually renders.
 - **Authorization rules.** The hierarchy progression rules
   (`AdminUserServiceImpl` class Javadoc) are separate. Rule 5.5 (revocation
-  verification status irrelevant) is documented there, not here.
+  verification status irrelevant) and Rule 8 (administrative correction) are
+  documented there, not here.
 - **Content moderation and reporting.** The reason set here is for
   *administrative* actions on users. Content moderation and report handling
   have their own reason sets (TBD) that will follow the same pattern.
@@ -777,7 +454,8 @@ For the enum's internal grouping (see `UserAuditReasonKey` for full details):
     - Is it tied to the user's history? → `validCurrentGroups`.
     - Is it tied to the destination's requirements? → `validTargetGroups`.
     - Is it meaningful only in a specific lifecycle stage? → `validContexts`.
-5. **Check for overlap** with existing reasons (§ P17a). If another reason
+5. **Check for overlap** with existing reasons (see `PATTERN_CATALOGUE.md`
+   P7's "overlap between reasons is a bug" corollary). If another reason
    could apply to the same `(current, target)` transition, narrow one or both
    constraints until they're disjoint.
 6. **Add the enum constant** with the six constructor arguments.
