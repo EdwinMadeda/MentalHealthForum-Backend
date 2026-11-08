@@ -16,7 +16,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.service.UserService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.impl.AppUserServiceImpl;
 import com.mentalhealthforum.mentalhealthforum_backend.service.impl.UserAuditService;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.DateTimeUtils;
-import io.swagger.v3.oas.annotations.Parameter;
+
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,9 +78,7 @@ public class UserController {
     ) {
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
-        Mono<KeycloakUserDto> syncMono = userService.getUser(String.valueOf(userId))
-                .flatMap(keycloakUserDto -> appUserService.syncUserViaAdminClient(keycloakUserDto, viewerContext)
-                        .thenReturn(keycloakUserDto));
+        Mono<KeycloakUserDto> syncMono = userService.getUser(String.valueOf(userId));
 
         return syncMono
                 .flatMap(KeycloakUserDto -> appUserService.getAppUserWithContext(KeycloakUserDto, viewerContext))

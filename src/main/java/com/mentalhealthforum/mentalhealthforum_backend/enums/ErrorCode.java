@@ -36,6 +36,7 @@ public enum ErrorCode {
     INVITATION_ALREADY_VERIFIED(HttpStatus.CONFLICT, "User has already verified their email. The invitation phase is complete."),
     USER_ALREADY_ACTIVE(HttpStatus.CONFLICT, "User is already fully onboarded and active in the system."),
     ONBOARDING_REQUIRED(HttpStatus.PRECONDITION_REQUIRED, "Community onboarding requirements not met. Profile update required."),
+    USER_NOT_SYNCED(HttpStatus.UNPROCESSABLE_ENTITY, "User has not yet completed synchronization"),
 
     // --- Group Error --
     GROUP_ASSIGNMENT_VIOLATION(HttpStatus.BAD_REQUEST,"Group is not assignable. Only leaf groups with role grants can be assigned."),

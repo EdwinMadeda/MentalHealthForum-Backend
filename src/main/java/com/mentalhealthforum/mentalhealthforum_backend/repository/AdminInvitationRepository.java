@@ -46,6 +46,7 @@ public interface AdminInvitationRepository extends R2dbcRepository<AdminInvitati
             AND (:groups IS NULL OR groups && :groups)
             AND (:invitedByUserId IS NULL OR invited_by = :invitedByUserId)
             AND (:onboardingStage IS NULL OR current_stage = :onboardingStage::onboarding_stage_enum)
+            AND (:isEnabled IS NULL OR is_enabled = :isEnabled)
     
             ORDER BY
     
@@ -76,14 +77,15 @@ public interface AdminInvitationRepository extends R2dbcRepository<AdminInvitati
             LIMIT :limit OFFSET :offset;
     """)
     Flux<AdminInvitationEntity> findPendingInvitesPaginated(
-        @Param("invitedByUserId") UUID invitedByUserId,
-        @Param("groups") String[] groups,
-        @Param("onboardingStage") String onboardingStage,
-        @Param("search") String search,
-        @Param("sortBy") String sortBy,
-        @Param("sortDirection") String sortDirection,
-        @Param("limit") int limit,
-        @Param("offset") int offset
+            @Param("invitedByUserId") UUID invitedByUserId,
+            @Param("groups") String[] groups,
+            @Param("onboardingStage") String onboardingStage,
+            @Param("isEnabled") Boolean isEnabled,
+            @Param("search") String search,
+            @Param("sortBy") String sortBy,
+            @Param("sortDirection") String sortDirection,
+            @Param("limit") int limit,
+            @Param("offset") int offset
     );
 
 
@@ -109,11 +111,13 @@ public interface AdminInvitationRepository extends R2dbcRepository<AdminInvitati
             AND (:groups IS NULL OR groups && :groups)
             AND (:invitedByUserId IS NULL OR invited_by = :invitedByUserId)
             AND (:onboardingStage IS NULL OR current_stage = :onboardingStage::onboarding_stage_enum)
+            AND (:isEnabled IS NULL OR is_enabled = :isEnabled)
     """)
     Mono<Long> countPendingInvitesWithFilters(
             @Param("invitedByUserId") UUID invitedByUserId,
             @Param("groups") String[] groups,
             @Param("onboardingStage") String onboardingStage,
+            @Param("isEnabled") Boolean isEnabled,
             @Param("search") String search
     );
 

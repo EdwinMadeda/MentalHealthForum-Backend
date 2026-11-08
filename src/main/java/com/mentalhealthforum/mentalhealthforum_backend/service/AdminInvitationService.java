@@ -34,8 +34,9 @@ public interface AdminInvitationService {
             int size,
             GroupPath[] groups,
             UUID invitedByUserId,
-            String search,
             OnboardingStage onboardingStage,
+            Boolean isEnabled,
+            String search,
             PendingInviteSortField sortBy,
             String sortDirection,
             ViewerContext viewerContext

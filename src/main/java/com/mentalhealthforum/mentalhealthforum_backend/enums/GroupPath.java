@@ -373,7 +373,16 @@ public enum GroupPath {
         return Math.abs(newLevel - currentLevel) == 1;
     }
 
-    // Gets the user's primary group from a list of groups, defaulting to MEMBERS_NEW
+
+    /**
+     * Gets the user's primary group from the given list of groups, defaulting to
+     * {@link GroupPath#MEMBERS_NEW} if no group is present.
+     *
+     * <p><b>Warning:</b> the default is intentional for display and permission
+     * fallback (no group = lowest privilege). Do <b>not</b> use this for
+     * validation where "no group" must be distinguished from "MEMBERS_NEW" —
+     * use an explicit null check instead.
+     */
     public static GroupPath getPrimaryGroup(List<String> groups) {
         return groups.stream()
                 .map(GroupPath::fromPath)
@@ -381,8 +390,15 @@ public enum GroupPath {
                 .findFirst()
                 .orElse(GroupPath.MEMBERS_NEW);
     }
-
-    // Gets the user's primary group from a set of groups, defaulting to MEMBERS_NEW
+    /**
+     * Gets the user's primary group from the given set of groups, defaulting to
+     * {@link GroupPath#MEMBERS_NEW} if no group is present.
+     *
+     * <p><b>Warning:</b> the default is intentional for display and permission
+     * fallback (no group = lowest privilege). Do <b>not</b> use this for
+     * validation where "no group" must be distinguished from "MEMBERS_NEW" —
+     * use an explicit null check instead.
+     */
     public static GroupPath getPrimaryGroup(Set<String> groups) {
         return groups.stream()
                 .map(GroupPath::fromPath)

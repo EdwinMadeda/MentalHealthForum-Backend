@@ -135,12 +135,13 @@ public class AdminUserController {
             @RequestParam(required = false) GroupPath[] groups,
             @RequestParam(required = false, name = "invited_by_user_id") UUID invitedByUserId,
             @RequestParam(required = false, name = "onboarding_stage") OnboardingStage onboardingStage,
+            @RequestParam(required = false, name = "is_enabled") Boolean isEnabled,
             @RequestParam(required = false, name = "search") String search,
             @RequestParam(defaultValue = "DATE_CREATED", name = "sort_by") PendingInviteSortField sortBy,
             @RequestParam(required = false, name = "sort_direction") String sortDirection
     ) {
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
-        return adminInvitationService.getPendingInvites(page, size, groups, invitedByUserId, search, onboardingStage, sortBy, sortDirection, viewerContext)
+        return adminInvitationService.getPendingInvites(page, size, groups, invitedByUserId, onboardingStage, isEnabled, search, sortBy, sortDirection, viewerContext)
                 .map(paginated -> ResponseEntity.ok(
                         new StandardSuccessResponse<>("Pending invitations retrieved.", paginated)
                 ));
@@ -259,6 +260,7 @@ public class AdminUserController {
             @RequestParam(required = false, name = "is_connected")  Boolean isConnected,
             @RequestParam(required = false) RealmRole[] roles,
             @RequestParam(required = false) GroupPath[] groups,
+            @RequestParam(required = false, name = "is_enabled") Boolean isEnabled,
             @RequestParam(required = false, name = "search") String search,
             @RequestParam(defaultValue = "DISPLAY_NAME", name = "sort_by") AppUserSortField sortBy,
             @RequestParam(required = false, name = "sort_direction") String sortDirection
@@ -266,7 +268,7 @@ public class AdminUserController {
 
         ViewerContext viewerContext = jwtClaimsExtractor.extractViewerContext(jwt);
 
-        return appUserService.getAllAppUsersWithContext(page, size, currentUserFirst, isActive, isConnected, roles, groups, search, sortBy, sortDirection, viewerContext)
+        return appUserService.getAllAppUsersWithContext(page, size, currentUserFirst, isActive, isConnected, roles, groups, isEnabled, search, sortBy, sortDirection, viewerContext)
                 .map(paginatedUsers -> {
                     String message = "User records retrieved successfully.";
                     StandardSuccessResponse<PaginatedResponse<UserResponse>> response = new StandardSuccessResponse<>(message, paginatedUsers);

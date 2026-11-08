@@ -217,6 +217,10 @@ public class AppUserServiceImpl implements AppUserService {
     @Override
     public Mono<UserResponse> getAppUserWithContext(KeycloakUserDto keycloakUserDto, ViewerContext viewerContext) {
         return syncUserViaAdminClient(keycloakUserDto, viewerContext)
+                .switchIfEmpty(Mono.error(new ApiException(
+                        "User profile not available.",
+                        ErrorCode.USER_NOT_SYNCED
+                )))
                 .flatMap(appUser -> enrichSingleUserWithData(appUser, viewerContext));
 
     }
@@ -231,7 +235,7 @@ public class AppUserServiceImpl implements AppUserService {
             AppUserSortField sortBy,
             String sortDirection,
             ViewerContext viewerContext) {
-        return executeGetAppUsersQuery(page, size, currentUserFirst, true, isConnected, role, groups, search, sortBy, sortDirection, viewerContext);
+        return executeGetAppUsersQuery(page, size, currentUserFirst, true, isConnected, role, groups, null, search, sortBy, sortDirection, viewerContext);
     }
 
     @Override
@@ -241,12 +245,13 @@ public class AppUserServiceImpl implements AppUserService {
             Boolean isConnected,
             RealmRole[] role,
             GroupPath[] groups,
+            Boolean isEnabled,
             String search,
             AppUserSortField sortBy,
             String sortDirection,
             ViewerContext viewerContext) {
         return ModerationAction.USER_VIEW_INACTIVE.checkPermission(viewerContext)
-                .then(executeGetAppUsersQuery(page, size, currentUserFirst, isActive, isConnected, role, groups, search, sortBy, sortDirection, viewerContext));
+                .then(executeGetAppUsersQuery(page, size, currentUserFirst, isActive, isConnected, role, groups, isEnabled, search, sortBy, sortDirection, viewerContext));
     }
 
     @Override
@@ -316,8 +321,17 @@ public class AppUserServiceImpl implements AppUserService {
 
     private Mono<Boolean> isReadyForSyncing(KeycloakUserDto keycloakUserDto) {
         return adminInvitationRepository.findByKeycloakId(UUID.fromString(keycloakUserDto.userId()))
-                .map(adminInvitation -> keycloakUserDto.emailVerified()
-                        && adminInvitation.getCurrentStage() == OnboardingStage.AWAITING_PROFILE_COMPLETION)
+                .map(adminInvitation -> {
+                    boolean emailVerified = keycloakUserDto.emailVerified();
+                    boolean awaitingProfileCompletion = adminInvitation.getCurrentStage() == OnboardingStage.AWAITING_PROFILE_COMPLETION;
+                    boolean validGroupAssigned = adminInvitation.hasValidPendingGroup();
+
+                    if(!validGroupAssigned){
+                        log.error("Pending user {} has improper group {} — cannot sync until corrected", keycloakUserDto.userId(), adminInvitation.getPrimaryGroupOrNull());
+                    }
+
+                    return  emailVerified && awaitingProfileCompletion && validGroupAssigned;
+                })
                 .defaultIfEmpty(keycloakUserDto.emailVerified());
     }
 
@@ -368,6 +382,7 @@ public class AppUserServiceImpl implements AppUserService {
             Boolean isConnected,
             RealmRole[] roles,
             GroupPath[] groups,
+            Boolean isEnabled,
             String search,
             AppUserSortField sortBy,
             String sortDirection,
@@ -392,14 +407,14 @@ public class AppUserServiceImpl implements AppUserService {
         boolean applyCurrentUserFirst = currentUserFirst && page == 0;
 
         Flux<AppUserEntity> appUsersFlux = appUserRepository.findAppUsersPaginated(
-                isActive, effectiveRoles, effectiveGroups,
+                isActive, effectiveRoles, effectiveGroups, isEnabled,
                 viewerId, applyCurrentUserFirst,
                 isConnected, effectiveSearch,
                 sortByField.getValue(), normalizedDirection,
                 size, offset);
 
         Mono<Long> totalCount = appUserRepository.countAppUsersWithFilters(
-                isActive, effectiveRoles, effectiveGroups,
+                isActive, effectiveRoles, effectiveGroups, isEnabled,
                 viewerId,
                 isConnected, effectiveSearch);
 

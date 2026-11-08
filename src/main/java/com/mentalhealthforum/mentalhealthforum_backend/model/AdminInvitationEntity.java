@@ -121,6 +121,30 @@ public class AdminInvitationEntity {
         return  GroupPath.fromPaths(this.groups);
     }
 
+    // Checks whether this invitation's group assignment is valid for a pending
+    @Transient
+    public boolean hasValidPendingGroup(){
+        Set<String> groups = this.groups;
+        if(groups == null || groups.isEmpty()){
+            return false;
+        }
+
+        GroupPath primaryGroup = GroupPath.fromPath(groups.iterator().next());
+        return primaryGroup == GroupPath.MEMBERS_NEW ||
+                primaryGroup == GroupPath.MODERATORS_PROFESSIONAL;
+    }
+
+    // Returns the primary group of this invitation, or {@code null} if no group is assigned.
+    @Transient
+    public GroupPath getPrimaryGroupOrNull(){
+        Set<String> groups = this.groups;
+        if(groups == null || groups.isEmpty()){
+            return null;
+        }
+
+        return GroupPath.fromPath(groups.iterator().next());
+    }
+
     // Constructor
     public AdminInvitationEntity(
             String keycloakStringId,

@@ -1,7 +1,6 @@
 package com.mentalhealthforum.mentalhealthforum_backend.service;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.*;
-import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.KeycloakUserDto;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UpdateUserProfileRequest;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.user.UserResponse;
@@ -11,8 +10,6 @@ import com.mentalhealthforum.mentalhealthforum_backend.enums.listings.AppUserSor
 import com.mentalhealthforum.mentalhealthforum_backend.exception.error.InsufficientPermissionException;
 import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import reactor.core.publisher.Mono;
-
-import java.util.UUID;
 
 
 /**
@@ -95,8 +92,9 @@ public interface AppUserService {
      * @param currentUserFirst Whether to place the current user first on page 0
      * @param isActive         Optional filter by active status
      * @param isConnected      Optional filter by is connected
-     * @param roles             Optional role filter
+     * @param roles            Optional role filter
      * @param groups           Optional group filter
+     * @param isEnabled        Optional isEnabled filter
      * @param search           Optional search term
      * @param sortBy           Field to sort by
      * @param sortDirection    Sort direction ("asc" or "desc")
@@ -111,6 +109,7 @@ public interface AppUserService {
             Boolean isConnected,
             RealmRole[] roles,
             GroupPath[] groups,
+            Boolean isEnabled,
             String search,
             AppUserSortField sortBy,
             String sortDirection,

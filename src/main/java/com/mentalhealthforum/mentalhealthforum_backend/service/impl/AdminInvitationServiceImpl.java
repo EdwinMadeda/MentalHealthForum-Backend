@@ -217,8 +217,9 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
             int size,
             GroupPath[] groups,
             UUID invitedByUserId,
-            String search,
             OnboardingStage onboardingStage,
+            Boolean isEnabled,
+            String search,
             PendingInviteSortField sortBy,
             String sortDirection,
             ViewerContext viewerContext
@@ -242,6 +243,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                         invitedByUserId,
                         effectiveGroups,
                         effectiveOnboardingStage,
+                        isEnabled,
                         effectiveSearch,
                         sortByField.getValue(),
                         normalizedSortDirection,
@@ -253,6 +255,7 @@ public class AdminInvitationServiceImpl implements AdminInvitationService {
                         invitedByUserId,
                         effectiveGroups,
                         effectiveOnboardingStage,
+                        isEnabled,
                         effectiveSearch
                 ))
                 .flatMap(tuple -> {

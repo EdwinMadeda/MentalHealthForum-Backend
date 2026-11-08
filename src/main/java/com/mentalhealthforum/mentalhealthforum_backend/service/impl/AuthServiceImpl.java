@@ -35,6 +35,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.mentalhealthforum.mentalhealthforum_backend.contants.OtpConstants.OTP_EXPIRY_SECONDS;
@@ -389,6 +390,16 @@ public class AuthServiceImpl implements AuthService {
         // Existing login flow logic
         return  adminInvitationRepository.findByKeycloakId(keycloakId)
                 .flatMap(adminInvitation -> {
+
+                    boolean validGroupAssigned = adminInvitation.hasValidPendingGroup();
+
+                    if(!validGroupAssigned){
+                        log.error("Login blocked: user {} has improper pending group: {}", keycloakId, adminInvitation.getPrimaryGroupOrNull());
+                        return Mono.error(new AuthenticationFailedException(
+                                "Your account is pending review. Please contact an administrator."
+                        ));
+                    }
+
                     boolean isRestrictedStage =
                             adminInvitation.getCurrentStage() == OnboardingStage.AWAITING_VERIFICATION ||
                                     adminInvitation.getCurrentStage() == OnboardingStage.AWAITING_PASSWORD_RESET;

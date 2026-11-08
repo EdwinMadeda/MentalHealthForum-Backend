@@ -120,6 +120,7 @@ public interface AppUserRepository extends R2dbcRepository<AppUserEntity, UUID> 
            
               AND (:roles IS NULL OR u.roles && :roles)
               AND (:groups IS NULL OR u.groups && :groups)
+              AND (:isEnabled IS NULL OR u.is_enabled = :isEnabled)
            
               -- Search: GIN index, accent-insensitive, exact word matching  + Trigram (typo/partial) fallback
               AND (:search IS NULL
@@ -190,6 +191,7 @@ public interface AppUserRepository extends R2dbcRepository<AppUserEntity, UUID> 
             @Param("isActive") Boolean isActive,
             @Param("roles") String[] roles,
             @Param("groups") String[] groups,
+            @Param("isEnabled") Boolean isEnabled,
             @Param("viewerId") UUID viewerId,
             @Param("currentUserFirst") boolean currentUserFirst,
             @Param("isConnected") Boolean isConnected,
@@ -209,6 +211,7 @@ public interface AppUserRepository extends R2dbcRepository<AppUserEntity, UUID> 
             
               AND (:roles IS NULL OR u.roles && :roles)
               AND (:groups IS NULL OR u.groups && :groups)
+              AND (:isEnabled IS NULL OR u.is_enabled = :isEnabled)
 
               AND (:search IS NULL
             
@@ -238,6 +241,7 @@ public interface AppUserRepository extends R2dbcRepository<AppUserEntity, UUID> 
             @Param("isActive") Boolean isActive,
             @Param("roles") String[] roles,
             @Param("groups") String[] groups,
+            @Param("isEnabled") Boolean isEnabled,
             @Param("viewerId") UUID viewerId,
             @Param("isConnected") Boolean isConnected,
             @Param("search") String search
