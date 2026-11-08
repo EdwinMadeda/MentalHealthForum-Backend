@@ -38,7 +38,10 @@ public class SecurityConstants {
             "/favicon.ico",
             "/robots.txt",
             "/static/**",
-            "/assets/**"
+            "/assets/**",
+
+            // Docs
+            "/api/docs/**"
     };
 
     // ====== PREFIX LIST (for AccessAuthorizationManager & ActivityTrackingFilter) ======
