@@ -37,9 +37,9 @@ import java.util.stream.Stream;
 
 
 @Service
-public class ContentContentReportServiceImpl implements ContentReportService {
+public class ContentReportServiceImpl implements ContentReportService {
 
-    public static final Logger log = LoggerFactory.getLogger(ContentContentReportServiceImpl.class);
+    public static final Logger log = LoggerFactory.getLogger(ContentReportServiceImpl.class);
 
     private final TransactionalOperator transactionalOperator;
     private final ContentReportRepository contentReportRepository;
@@ -52,7 +52,7 @@ public class ContentContentReportServiceImpl implements ContentReportService {
     private final ThreadRepository threadRepository;
     private final AppUserRepository appUserRepository;
 
-    public ContentContentReportServiceImpl(
+    public ContentReportServiceImpl(
             TransactionalOperator transactionalOperator,
             ContentReportRepository contentReportRepository,
             ReportTemplateRepository reportTemplateRepository,

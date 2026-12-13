@@ -2,6 +2,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.enums;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.GroupContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.adminUser.UserAuditReasonDefinitionDto;
+import com.mentalhealthforum.mentalhealthforum_backend.enums.docs.Document;
 import lombok.Getter;
 
 import java.util.*;
@@ -32,7 +33,7 @@ import java.util.*;
  */
 
 @Getter
-public enum UserAuditReasonKey {
+    public enum UserAuditReasonKey {
     // ============================================================
     // PROMOTED - Trusted Community Members
     // ============================================================
@@ -42,96 +43,96 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     TRUSTED_ESTABLISHED(
             UserAuditAction.PROMOTED,
             "Demonstrated consistent trust over time",
             20,
             Set.of(GroupPath.MEMBERS_ACTIVE, GroupPath.MEMBERS_TRUSTED),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     PROFESSIONAL_CREDENTIALS(
             UserAuditAction.PROMOTED,
             "Verified professional credentials",
             30,
             Set.of(),
             Set.of(GroupPath.MODERATORS_PROFESSIONAL),
-            Set.of()
-    ),
+            Set.of(),
+            null),
     MODERATOR_NOMINATION(
             UserAuditAction.PROMOTED,
             "Nominated by fellow moderators",
             40,
             Set.of(),
             Set.of(GroupPath.MODERATORS_PEER, GroupPath.MODERATORS_PROFESSIONAL),
-            Set.of()
-    ),
+            Set.of(),
+            null),
     COMMUNITY_BUILDER(
             UserAuditAction.PROMOTED,
             "Built community initiatives",
             50,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     MENTORSHIP(
             UserAuditAction.PROMOTED,
             "Mentored other members",
             60,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     CONSISTENT_CONTRIBUTIONS(
             UserAuditAction.PROMOTED,
             "Consistent contributions over time",
             70,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     LEADERSHIP_QUALITIES(
             UserAuditAction.PROMOTED,
             "Demonstrated leadership qualities",
             80,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     ADMIN_APPOINTMENT(
             UserAuditAction.PROMOTED,
             "Appointed to the administrator tier by an authorized administrator",
             90,
             Set.of(),
             Set.of(GroupPath.ADMINISTRATORS),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     ADMIN_PROMOTION(
             UserAuditAction.PROMOTED,
             "Promoted from administrator to super administrator",
             100,
             Set.of(GroupPath.ADMINISTRATORS),
             Set.of(GroupPath.SUPER_ADMINISTRATORS),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     PEER_SUPPORT_EXCELLENCE(
             UserAuditAction.PROMOTED,
             "Excellence in peer support",
             110,
             Set.of(GroupPath.MEMBERS_TRUSTED, GroupPath.MODERATORS_PROFESSIONAL),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     SAFETY_ADVOCATE(
             UserAuditAction.PROMOTED,
             "Advocated for community safety",
             120,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
 
     // ============================================================
     // DEMOTED - Policy and User-Initiated
@@ -142,48 +143,48 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             Document.COMMUNITY_GUIDELINES),
     INACTIVITY(
             UserAuditAction.DEMOTED,
             "Inactive for an extended period",
             20,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     REQUESTED_DEMOTION(
             UserAuditAction.DEMOTED,
             "Requested demotion",
             30,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+            null),
     CODE_OF_CONDUCT_VIOLATION(
             UserAuditAction.DEMOTED,
             "Violated the code of conduct",
             40,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             Document.CODE_OF_CONDUCT),
     ROLE_MISMATCH(
             UserAuditAction.DEMOTED,
             "Role no longer aligns with the user's current needs",
             50,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     TEMPORARY_STEP_DOWN(
             UserAuditAction.DEMOTED,
             "Temporarily stepped down for personal reasons",
             60,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
 
     // ============================================================
     // DISABLED - Safety and Administrative
@@ -194,56 +195,56 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     SECURITY_CONCERN(
             UserAuditAction.DISABLED,
             "Flagged for security review (account compromise or unauthorized access)",
             20,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     USER_REQUEST_DISABLE(
             UserAuditAction.DISABLED,
             "Account disabled at the user's request",
             30,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     DUPLICATE_ACCOUNT(
             UserAuditAction.DISABLED,
             "Duplicate account detected",
             40,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     SAFETY_CONCERN(
             UserAuditAction.DISABLED,
             "Flagged for safety review (member welfare or self-harm risk)",
             50,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+            null),
     ANONYMIZED_RETAINED(
             UserAuditAction.DISABLED,
             "Account removed; local data retained in anonymized form for safety records",
             60,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     ADMIN_MANUAL_LOCK(
             UserAuditAction.DISABLED,
             "Account manually frozen by an administrator",
             70,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
 
     // ============================================================
     // ENABLED - Recovery and Resolution
@@ -254,40 +255,40 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     SUSPENSION_LIFTED(
             UserAuditAction.ENABLED,
             "Suspension period ended (reverses temporary suspension)",
             20,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     ACTION_REVERSED(
             UserAuditAction.ENABLED,
             "Action reversed after review",
             30,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     USER_REQUEST_ENABLE(
             UserAuditAction.ENABLED,
             "Account enabled at the user's request",
             40,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     READY_TO_RETURN(
             UserAuditAction.ENABLED,
             "Ready to return to the community",
             50,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
 
     // ============================================================
     // GROUP_CHANGED - Administrative
@@ -298,40 +299,40 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of(GroupContext.PENDING)
-    ),
+            Set.of(GroupContext.PENDING),
+             null),
     PENDING_TRACK_CHANGED(
             UserAuditAction.GROUP_CHANGED,
             "Pending user moved between onboarding tracks",
             20,
             Set.of(),
             Set.of(GroupPath.MEMBERS_NEW, GroupPath.MODERATORS_PROFESSIONAL),
-            Set.of(GroupContext.PENDING)
-    ),
+            Set.of(GroupContext.PENDING),
+             null),
     ROLE_REALIGNMENT(
             UserAuditAction.GROUP_CHANGED,
             "Role realigned due to organizational restructuring",
             30,
             Set.of(),
             Set.of(),
-            Set.of(GroupContext.SYNCED)
-    ),
+            Set.of(GroupContext.SYNCED),
+             null),
     SYSTEM_MIGRATION(
             UserAuditAction.GROUP_CHANGED,
             "Group adjusted as part of a system migration",
             40,
             Set.of(),
             Set.of(),
-            Set.of(GroupContext.PENDING, GroupContext.SYNCED)
-    ),
+            Set.of(GroupContext.PENDING, GroupContext.SYNCED),
+             null),
     ERROR_CORRECTION(
             UserAuditAction.GROUP_CHANGED,
             "Group corrected after a system error",
             50,
             Set.of(),
             Set.of(),
-            Set.of(GroupContext.PENDING, GroupContext.SYNCED)
-    ),
+            Set.of(GroupContext.PENDING, GroupContext.SYNCED),
+             null),
 
     // ============================================================
     // INVITE_REISSUED - Invitation Lifecycle
@@ -342,40 +343,40 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     EMAIL_BOUNCED(
             UserAuditAction.INVITE_REISSUED,
             "Original invitation email bounced",
             20,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     USER_REQUEST_RESEND(
             UserAuditAction.INVITE_REISSUED,
             "Invitation resent at the user's request",
             30,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     ADMIN_CORRECTION_REISSUE(
             UserAuditAction.INVITE_REISSUED,
             "Administrative correction during invite reissue",
             40,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     EMAIL_UPDATED(
             UserAuditAction.INVITE_REISSUED,
             "Invitation resent after updating the recipient's email address",
             50,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
 
     // ============================================================
     // INVITE_REVOKED - Invitation Cancellation
@@ -386,48 +387,48 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     USER_REQUEST_REVOKE(
             UserAuditAction.INVITE_REVOKED,
             "Invitation cancelled at the user's request",
             20,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+            null),
     DUPLICATE_INVITE(
             UserAuditAction.INVITE_REVOKED,
             "Duplicate invitation cancelled",
             30,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+             null),
     POLICY_VIOLATION_INVITE(
             UserAuditAction.INVITE_REVOKED,
             "Invitation cancelled due to a community guidelines violation",
             40,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+            Document.COMMUNITY_GUIDELINES),
     USER_NO_LONGER_INTERESTED(
             UserAuditAction.INVITE_REVOKED,
             "Invitation cancelled — user no longer interested",
             50,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+            null),
     USER_REQUEST_PAUSE(
             UserAuditAction.INVITE_REVOKED,
             "Invitation cancelled — user requested a pause before joining",
             60,
             Set.of(),
             Set.of(),
-            Set.of()
-    ),
+            Set.of(),
+            null),
 
     // ============================================================
     // CREATED - System Action
@@ -438,8 +439,8 @@ public enum UserAuditReasonKey {
             10,
             Set.of(),
             Set.of(),
-            Set.of()
-    );
+            Set.of(),
+            null);
 
     private final UserAuditAction actionType;
     private final String description;
@@ -447,6 +448,7 @@ public enum UserAuditReasonKey {
     private final Set<GroupPath> validCurrentGroups;
     private final Set<GroupPath> validTargetGroups;
     private final Set<GroupContext> validContexts;
+    private final Document documentReference;
 
     UserAuditReasonKey(
             UserAuditAction actionType,
@@ -454,7 +456,8 @@ public enum UserAuditReasonKey {
             int sortOrder,
             Set<GroupPath> validCurrentGroups,
             Set<GroupPath> validTargetGroups,
-            Set<GroupContext> validContexts
+            Set<GroupContext> validContexts,
+            Document documentReference
     ) {
         this.actionType = actionType;
         this.description = description;
@@ -462,6 +465,7 @@ public enum UserAuditReasonKey {
         this.validCurrentGroups = validCurrentGroups;
         this.validTargetGroups = validTargetGroups;
         this.validContexts = validContexts;
+        this.documentReference = documentReference;
     }
 
     /**
@@ -564,7 +568,8 @@ public enum UserAuditReasonKey {
                 this,
                 this.description,
                 this.actionType,
-                this.sortOrder
+                this.sortOrder,
+                this.documentReference != null? this.documentReference.getSlug() : null
         );
     }
 }

@@ -16,13 +16,14 @@ public record UserAuditReasonDefinitionDto(
         UserAuditReasonKey key,                  // EXCEPTIONAL_CONTRIBUTION, etc.
         String description,                     // "Exceptional contribution to the community"
         UserAuditAction actionType,             // PROMOTED, DEMOTED, etc.
-        int sortOrder
+        int sortOrder,
+        String documentSlug
 ) {
     /**
      * Default empty constructor for cases where no reason is present.
      */
     public UserAuditReasonDefinitionDto(){
-        this(null, null, null, 0);
+        this(null, null, null, 0, null);
     }
 
 }
