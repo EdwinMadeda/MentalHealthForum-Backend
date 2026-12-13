@@ -53,6 +53,25 @@ import java.util.*;
             Set.of(),
             Set.of(),
              null),
+    /**
+     * Verified professional credentials.
+     *
+     * <p><b>Admission gate (future build):</b> possible requirements before this
+     * reason can promote a user to {@code MODERATORS_PROFESSIONAL}, pending design:
+     * <ul>
+     *   <li>Professional credentials (license, certification, or equivalent).</li>
+     *   <li>Crisis-intervention training (suicide-risk, self-harm, or de-escalation).</li>
+     *   <li>Signed scope-of-practice acknowledgement (moderation, not therapy).</li>
+     *   <li>Signed confidentiality agreement.</li>
+     *   <li>Escalation contact for risk signals.</li>
+     *   <li>Reference or nomination from an existing moderator or admin.</li>
+     * </ul>
+     *
+     * <p>Admission is a stage of onboarding, not a separate flow. Artifacts are
+     * document-based (signed uploads verified by an admin), not self-declared
+     * fields — do not model them as {@code OnboardingPolicy.FieldRequirement}.
+     * The admission record and its entity are deferred; design not yet decided.
+     */
     PROFESSIONAL_CREDENTIALS(
             UserAuditAction.PROMOTED,
             "Verified professional credentials",

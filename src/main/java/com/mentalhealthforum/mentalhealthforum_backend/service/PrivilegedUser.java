@@ -119,13 +119,6 @@ public interface PrivilegedUser {
                     "Timezone required for coordination."
             ));
 
-            requirements.add(new OnboardingPolicy.FieldRequirement(
-                    "supportRole",
-                    true,
-                    null,
-                    "Select your support role."
-            ));
-
             if (bio.length() < 100) {
                 violations.add(new OnboardingPolicy.Violation("bio", "Privileged roles require a bio of at least 100 characters for community trust."));
             }
@@ -134,9 +127,6 @@ public interface PrivilegedUser {
                 violations.add(new OnboardingPolicy.Violation("timezone", "Timezone is required for privileged users to coordinate support."));
             }
 
-//            if (onboardingProfileData.supportRole() == null || onboardingProfileData.supportRole() == SupportRole.NOT_SPECIFIED) {
-//                violations.add(new OnboardingPolicy.Violation("supportRole", "Please specify your support role."));
-//            }
         }
         else if (this.isTrustedMember()) {
 
