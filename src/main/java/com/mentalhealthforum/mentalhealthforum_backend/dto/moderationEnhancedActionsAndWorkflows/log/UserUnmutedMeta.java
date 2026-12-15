@@ -1,0 +1,14 @@
+package com.mentalhealthforum.mentalhealthforum_backend.dto.moderationEnhancedActionsAndWorkflows.log;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Transition metadata for {@code ModerationAction.USER_UNMUTED}.
+ * Captures the lifted restriction reference and transition snapshot.
+ */
+public record UserUnmutedMeta(
+        UUID restrictionId,
+        Instant liftedAt,
+        boolean earlyLift
+) {}

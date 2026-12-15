@@ -3,6 +3,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.EnumDetailResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.PaginatedResponse;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.postsRicherContentAndSafety.log.*;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadDetails;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.threadLifecycleAndMetadata.ThreadProjection;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.userProfileAndIdentity.UserProjection;
@@ -22,6 +23,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.model.PostEditHistoryEnti
 import com.mentalhealthforum.mentalhealthforum_backend.model.PostEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.*;
 import com.mentalhealthforum.mentalhealthforum_backend.service.AnonymousNameGenerator;
+import com.mentalhealthforum.mentalhealthforum_backend.service.ModerationLogService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.PostService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.UserModerationService;
 import org.slf4j.Logger;
@@ -42,6 +44,8 @@ public class PostServiceImpl implements PostService {
 
     private static final Logger log = LoggerFactory.getLogger(PostServiceImpl.class);
 
+    private static final int PURGED_CONTENT_PREVIEW_MAX_LENGTH = 200;
+
     private final TransactionalOperator transactionalOperator;
     private final PostRepository postRepository;
     private final ThreadRepository threadRepository;
@@ -50,6 +54,7 @@ public class PostServiceImpl implements PostService {
     private final PostEditHistoryRepository postEditHistoryRepository;
     private final AnonymousNameGenerator anonymousNameGenerator;
     private final UserModerationService userModerationService;
+    private final ModerationLogService moderationLogService;
 
     public PostServiceImpl(
             TransactionalOperator transactionalOperator,
@@ -59,7 +64,8 @@ public class PostServiceImpl implements PostService {
             AppUserRepository appUserRepository,
             PostEditHistoryRepository postEditHistoryRepository,
             AnonymousNameGenerator anonymousNameGenerator,
-            UserModerationService userModerationService) {
+            UserModerationService userModerationService,
+            ModerationLogService moderationLogService) {
         this.transactionalOperator = transactionalOperator;
         this.postRepository = postRepository;
         this.threadRepository = threadRepository;
@@ -68,6 +74,7 @@ public class PostServiceImpl implements PostService {
         this.postEditHistoryRepository = postEditHistoryRepository;
         this.anonymousNameGenerator = anonymousNameGenerator;
         this.userModerationService = userModerationService;
+        this.moderationLogService = moderationLogService;
     }
 
     // ==================== USER ACTIONS ====================
@@ -188,18 +195,42 @@ public class PostServiceImpl implements PostService {
 
     @Override
     public Mono<Void> softDeleteAnyPost(UUID postId, ViewerContext viewerContext) {
+        UUID moderatorId = UUID.fromString(viewerContext.getUserId());
+
         return ModerationAction.POST_DELETED.checkPermission(viewerContext)
                 .then(performModeratorAction(postId, viewerContext,
-                        post -> postRepository.softDeletePost(postId),
+                        post -> postRepository.softDeletePost(postId)
+                                .then(moderationLogService.recordPostDeleted(
+                                        new RecordPostStateCommand(
+                                                moderatorId,
+                                                post.getId(),
+                                                post.getThreadId(),
+                                                post.getAuthorId(),
+                                                null
+                                        )
+                                ))
+                                .then(),
                         List.of(new ValidationRule(PostEntity::getIsDeleted, "Cannot delete an already deleted post")),
                         true));
     }
 
     @Override
     public Mono<Void> restorePost(UUID postId, ViewerContext viewerContext) {
+        UUID moderatorId = UUID.fromString(viewerContext.getUserId());
+
         return ModerationAction.POST_RESTORED.checkPermission(viewerContext)
                 .then(performModeratorAction(postId, viewerContext,
-                        post -> postRepository.restorePost(postId),
+                        post -> postRepository.restorePost(postId)
+                                .then(moderationLogService.recordPostRestored(
+                                        new RecordPostStateCommand(
+                                                moderatorId,
+                                                post.getId(),
+                                                post.getThreadId(),
+                                                post.getAuthorId(),
+                                                null
+                                        )
+                                ))
+                                .then(),
                         List.of(new ValidationRule(post -> !post.getIsDeleted(), "Cannot restore a post that is not deleted")),
                         false));
     }
@@ -240,7 +271,22 @@ public class PostServiceImpl implements PostService {
 
                             return postEditHistoryRepository.save(history)
                                     .then(postRepository.save(post))
-                                    .flatMap(postEntity -> enrichSinglePostWithData(post, viewerContext));
+                                    .flatMap(savedPost ->
+                                            moderationLogService.recordPostContentWarningAdded(
+                                                    new RecordPostContentWarningCommand(
+                                                            moderatorId,
+                                                            post.getId(),
+                                                            post.getThreadId(),
+                                                            post.getAuthorId(),
+                                                            null,
+                                                            new PostContentWarningMeta(
+                                                                    request.contentWarningType(),
+                                                                    request.contentWarningCustomText()
+                                                            )
+                                                    )
+                                            ).thenReturn(savedPost)
+                                        )
+                                    .flatMap(savedPost -> enrichSinglePostWithData(savedPost, viewerContext));
                         },
                         List.of(
                                 new ValidationRule(
@@ -259,9 +305,29 @@ public class PostServiceImpl implements PostService {
 
     @Override
     public Mono<Void> permanentlyDeletePost(UUID postId, ViewerContext viewerContext) {
+        UUID moderatorId = UUID.fromString(viewerContext.getUserId());
+
         return ModerationAction.POST_PERMANENTLY_DELETED.checkPermission(viewerContext)
                 .then(findPostWithVisibility(postId, viewerContext))
-                .flatMap(postRepository::delete)
+                .flatMap(post -> {
+                    PostPurgedMeta purgedMeta = new PostPurgedMeta(
+                            post.getPostType(),
+                            post.getCreatedAt(),
+                            buildPurgedContentPreview(post.getContent())
+                    );
+
+                    return postRepository.delete(post)
+                            .then(moderationLogService.recordPostPermanentlyDeleted(
+                                  new RecordPostPurgedCommand(
+                                          moderatorId,
+                                          post.getId(),
+                                          post.getThreadId(),
+                                          post.getAuthorId(),
+                                          null,
+                                          purgedMeta
+                                  )
+                            )).then();
+                })
                 .as(transactionalOperator::transactional);
     }
 
@@ -833,6 +899,18 @@ public class PostServiceImpl implements PostService {
         return Arrays.stream(PostSortField.values())
                 .map(PostSortField::toSortOption)
                 .toList();
+    }
+
+    private String buildPurgedContentPreview(String content){
+        if(content == null || content.isBlank()){
+            return null;
+        }
+
+        String normalized = content.trim().replaceAll("\\s+", " ");
+        if(normalized.length() <= PURGED_CONTENT_PREVIEW_MAX_LENGTH){
+            return normalized;
+        }
+        return normalized.substring(0, PURGED_CONTENT_PREVIEW_MAX_LENGTH) + "...";
     }
 
 }

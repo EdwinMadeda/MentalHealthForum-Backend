@@ -59,4 +59,12 @@ public class UserRestrictionEntity {
     @Column("lift_reason")
     private String liftReason;
 
+    public boolean isEarlyLift(){
+        if(liftedAt == null || expiresAt == null){
+            return false;
+        }
+
+        return liftedAt.isBefore(expiresAt);
+    }
+
 }

@@ -2,6 +2,7 @@ package com.mentalhealthforum.mentalhealthforum_backend.service.impl;
 
 import com.mentalhealthforum.mentalhealthforum_backend.dto.ViewerContext;
 import com.mentalhealthforum.mentalhealthforum_backend.dto.moderationEnhancedActionsAndWorkflows.*;
+import com.mentalhealthforum.mentalhealthforum_backend.dto.moderationEnhancedActionsAndWorkflows.log.*;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.AccountStatus;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ErrorCode;
 import com.mentalhealthforum.mentalhealthforum_backend.enums.ModerationAction;
@@ -11,6 +12,7 @@ import com.mentalhealthforum.mentalhealthforum_backend.model.AppUserEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.UserRestrictionEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.model.UserWarningEntity;
 import com.mentalhealthforum.mentalhealthforum_backend.repository.*;
+import com.mentalhealthforum.mentalhealthforum_backend.service.ModerationLogService;
 import com.mentalhealthforum.mentalhealthforum_backend.service.UserModerationService;
 import com.mentalhealthforum.mentalhealthforum_backend.utils.DateTimeUtils;
 import org.slf4j.Logger;
@@ -36,6 +38,7 @@ public class UserModerationServiceImpl implements UserModerationService {
     private final ContentReportRepository contentReportRepository;
     private final UserWarningRepository userWarningRepository;
     private final UserRestrictionRepository userRestrictionRepository;
+    private final ModerationLogService moderationLogService;
 
     public UserModerationServiceImpl(
             TransactionalOperator transactionalOperator,
@@ -44,7 +47,8 @@ public class UserModerationServiceImpl implements UserModerationService {
             PostRepository postRepository,
             ContentReportRepository contentReportRepository,
             UserWarningRepository userWarningRepository,
-            UserRestrictionRepository userRestrictionRepository) {
+            UserRestrictionRepository userRestrictionRepository,
+            ModerationLogService moderationLogService) {
         this.transactionalOperator = transactionalOperator;
         this.appUserRepository = appUserRepository;
         this.threadRepository = threadRepository;
@@ -52,6 +56,7 @@ public class UserModerationServiceImpl implements UserModerationService {
         this.contentReportRepository = contentReportRepository;
         this.userWarningRepository = userWarningRepository;
         this.userRestrictionRepository = userRestrictionRepository;
+        this.moderationLogService = moderationLogService;
     }
 
     // ==================== WARNINGS ====================
@@ -83,6 +88,22 @@ public class UserModerationServiceImpl implements UserModerationService {
                             .build();
 
                     return userWarningRepository.save(warning)
+                            .flatMap(savedWarning ->
+                                    moderationLogService.recordUserWarned(
+                                           new RecordUserWarningCommand(
+                                                   moderatorId,
+                                                   userId,
+                                                   request.relatedPostId(),
+                                                   request.relatedThreadId(),
+                                                   request.relatedReportId(),
+                                                   new UserWarnedMeta(
+                                                           savedWarning.getId(),
+                                                           savedWarning.getWarningType(),
+                                                           savedWarning.getExpiresAt()
+                                                   )
+                                           )
+                                    ).thenReturn(savedWarning)
+                                )
                             .flatMap(this::mapToWarningResponse);
                 })
                 .as(transactionalOperator::transactional);
@@ -161,6 +182,20 @@ public class UserModerationServiceImpl implements UserModerationService {
                             .build();
 
                     return userRestrictionRepository.save(restriction)
+                            .flatMap(savedRestriction ->
+                                    moderationLogService.recordUserMuted(
+                                            new RecordUserMuteCommand(
+                                                    moderatorId,
+                                                    userId,
+                                                    request.relatedReportId(),
+                                                    new UserMutedMeta(
+                                                            savedRestriction.getId(),
+                                                            request.durationHours(),
+                                                            savedRestriction.getExpiresAt()
+                                                    )
+                                            )
+                                    ).thenReturn(savedRestriction)
+                                )
                             .flatMap(this::mapToRestrictionResponse);
                 })
                 .as(transactionalOperator::transactional);
@@ -169,6 +204,8 @@ public class UserModerationServiceImpl implements UserModerationService {
 
     @Override
     public Mono<Void> unmuteUser(UUID userId, UnMuteUserRequest request, ViewerContext viewerContext) {
+        UUID moderatorId = UUID.fromString(viewerContext.getUserId());
+
         return ModerationAction.USER_UNMUTED.checkPermission(viewerContext)
                 .then(findActiveRestriction(userId, RestrictionType.MUTE))
                 .flatMap(restriction -> userRestrictionRepository.liftRestriction(
@@ -176,6 +213,21 @@ public class UserModerationServiceImpl implements UserModerationService {
                         UUID.fromString(viewerContext.getUserId()),
                         request.reason()
                 ))
+                .flatMap(liftedRestriction ->
+                        moderationLogService.recordUserUnMuted(
+                                new RecordUserUnmuteCommand(
+                                        moderatorId,
+                                        userId,
+                                        liftedRestriction.getRelatedReportId(),
+                                        new UserUnmutedMeta(
+                                                liftedRestriction.getId(),
+                                                liftedRestriction.getLiftedAt(),
+                                                liftedRestriction.isEarlyLift()
+                                        )
+                                )
+
+                        ).then()
+                    )
                 .as(transactionalOperator::transactional);
     }
 
@@ -242,6 +294,20 @@ public class UserModerationServiceImpl implements UserModerationService {
                             .build();
 
                     return userRestrictionRepository.save(restriction)
+                            .flatMap(savedRestriction ->
+                                    moderationLogService.recordUserSuspended(
+                                            new RecordUserSuspendCommand(
+                                                    adminId,
+                                                    userId,
+                                                    request.relatedReportId(),
+                                                    new UserSuspendedMeta(
+                                                            savedRestriction.getId(),
+                                                            request.durationDays(),
+                                                            savedRestriction.getExpiresAt()
+                                                    )
+                                            )
+                                    ).thenReturn(savedRestriction)
+                            )
                             .flatMap(this::mapToRestrictionResponse);
                 })
                 .as(transactionalOperator::transactional);
@@ -249,6 +315,8 @@ public class UserModerationServiceImpl implements UserModerationService {
 
     @Override
     public Mono<Void> unsuspendUser(UUID userId, UnSuspendRequest request, ViewerContext viewerContext) {
+        UUID adminId = UUID.fromString(viewerContext.getUserId());
+
         return ModerationAction.USER_UNSUSPENDED.checkPermission(viewerContext)
                 .then(findActiveRestriction(userId, RestrictionType.SUSPENSION))
                 .flatMap(restriction -> userRestrictionRepository.liftRestriction(
@@ -256,6 +324,22 @@ public class UserModerationServiceImpl implements UserModerationService {
                         UUID.fromString(viewerContext.getUserId()),
                         request.reason()
                 ))
+                .flatMap(liftedRestriction ->
+                        moderationLogService.recordUserUnsuspended(
+                                new RecordUserUnsuspendCommand(
+                                     adminId,
+                                     userId,
+                                     null,
+                                     null,
+                                     liftedRestriction.getRelatedReportId(),
+                                     new UserUnsuspendedMeta(
+                                             liftedRestriction.getId(),
+                                             liftedRestriction.getLiftedAt(),
+                                             liftedRestriction.isEarlyLift()
+                                     )
+                                )
+                        ).then()
+                    )
                 .as(transactionalOperator::transactional);
     }
 
@@ -313,6 +397,20 @@ public class UserModerationServiceImpl implements UserModerationService {
                                 return appUserRepository.save(appUser);
                             })
                             .then(userRestrictionRepository.save(restriction))
+                            .flatMap(savedRestriction ->
+                                        moderationLogService.recordUserBanned(
+                                                new RecordUserBanCommand(
+                                                        adminId,
+                                                        userId,
+                                                        request.relatedReportId(),
+                                                        new UserBannedMeta(
+                                                                savedRestriction.getId(),
+                                                                false,
+                                                                savedRestriction.getExpiresAt()
+                                                        )
+                                                )
+                                        ).thenReturn(savedRestriction)
+                                    )
                             .flatMap(this::mapToRestrictionResponse);
                 })
                 .as(transactionalOperator::transactional);
@@ -320,6 +418,8 @@ public class UserModerationServiceImpl implements UserModerationService {
 
     @Override
     public Mono<Void> unbanUser(UUID userId, UnbanRequest request, ViewerContext viewerContext) {
+        UUID adminId = UUID.fromString(viewerContext.getUserId());
+
         return ModerationAction.USER_UNBANNED.checkPermission(viewerContext)
                 .then(findActiveRestriction(userId, RestrictionType.PERMANENT_BAN))
                 .flatMap(restriction -> userRestrictionRepository.liftRestriction(
@@ -327,6 +427,20 @@ public class UserModerationServiceImpl implements UserModerationService {
                         UUID.fromString(viewerContext.getUserId()),
                         request.reason()
                 ))
+                .flatMap(liftedRestriction ->
+                        moderationLogService.recordUserUnbanned(
+                                new RecordUserUnbanCommand(
+                                        adminId,
+                                        userId,
+                                        null,
+                                        null,
+                                        liftedRestriction.getRelatedReportId(),
+                                        new UserUnbannedMeta(
+                                                liftedRestriction.getId(),
+                                                liftedRestriction.getLiftedAt()
+                                        )
+                                )
+                        ))
                 .then(reactivateUserAccount(userId))
                 .as(transactionalOperator::transactional);
     }

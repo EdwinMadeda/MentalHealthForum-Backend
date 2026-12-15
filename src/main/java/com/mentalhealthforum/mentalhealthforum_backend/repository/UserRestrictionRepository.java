@@ -36,8 +36,9 @@ public interface UserRestrictionRepository extends R2dbcRepository<UserRestricti
         UPDATE user_restrictions
         SET is_active = false, lifted_at = NOW(), lifted_by = :liftedBy, lift_reason = :reason
         WHERE id = :restrictionId
+        RETURNING *
     """)
-    Mono<Void> liftRestriction(
+    Mono<UserRestrictionEntity> liftRestriction(
             @Param("restrictionId") UUID restrictionId,
             @Param("liftedBy") UUID liftedBy,
             @Param("reason") String reason
